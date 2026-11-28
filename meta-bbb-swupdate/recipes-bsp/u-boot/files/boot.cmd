@@ -13,6 +13,31 @@ if test -z "${ab_count}"; then
     setenv ab_count 0
 fi
 
+# Auslöser prüfen -> falls ja: Update-System laden, bootz
+
+setenv rescue_reason
+if test "${rescue}" = "1"; then
+    setenv rescue_reason "rescue=1"
+fi
+if test "${recovery_status}" = "in_progress"; then
+    setenv rescue_reason "recovery_status=in_progress"
+fi
+if test -z "${rescue_reason}"; then
+    usb start
+    if test -e usb 0:1 update.swu; then
+        setenv rescue_reason "update.swu on USB"
+    fi
+fi
+if test -n "${rescue_reason}"; then
+    echo "A/B: Update system: ${rescue_reason}"
+    load ${devtype} ${devnum}:1 ${kernel_addr_r} zImage
+    load ${devtype} ${devnum}:1 ${fdt_addr_r} ${fdtfile}
+    load ${devtype} ${devnum}:1 ${ramdisk_addr_r} swupdate-image.cpio.gz.u-boot
+    setenv bootargs console=ttyS0,115200n8 panic=5 omap_wdt.early_enable=1
+    bootz ${kernel_addr_r} ${ramdisk_addr_r} ${fdt_addr_r}
+    echo "A/B: Update system: bootz failed, falling back to A/B"
+fi
+
 if test "${ustate}" = "1"; then
     setexpr ab_count ${ab_count} + 1
     if test "${ab_count}" -gt "${ab_limit}"; then
