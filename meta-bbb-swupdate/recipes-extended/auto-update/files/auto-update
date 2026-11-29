@@ -1,0 +1,51 @@
+#!/bin/sh
+
+DEV=/dev/sda1
+TIMEOUT=10
+MNT=/mnt/usb
+
+case "$1" in
+    start)
+        i=0
+        while [ ! -b "$DEV" ]; do
+            if [ "$i" -ge "$TIMEOUT" ]; then
+                echo "$DEV not found" >&2
+                exit 1
+            fi
+            sleep 1
+            i=$((i + 1))
+        done
+
+        mkdir -p "$MNT"
+        if ! mount "$DEV" "$MNT"; then
+            echo "Error mounting $DEV" >&2
+            exit 1
+        fi
+
+        if [ ! -f "$MNT/update.swu" ]; then
+            echo "No update file found" >&2
+            exit 1
+        fi
+
+        if ! swupdate -v -e stable,root_b -i "$MNT/update.swu"; then
+            echo "Update failed" >&2
+            exit 1
+        fi
+        if ! swupdate -v -e stable,root_a -i "$MNT/update.swu"; then
+            echo "Update failed" >&2
+            exit 1
+        fi
+
+        fw_setenv rescue
+
+        # Warten bis der Stick entfernt wird
+        umount "$MNT"
+        rmdir "$MNT"
+        echo "Please remove the USB stick..."
+        while [ -b "$DEV" ]; do
+            sleep 1
+        done
+
+        reboot
+        ;;
+esac
