@@ -6,6 +6,35 @@ software =
 
     stable:
     {
+        factory:
+        {
+            images: (
+                {
+                    filename = "bbb-image-@@MACHINE@@.rootfs.ext4.gz";
+                    device = "/dev/mmcblk0p2";
+                    type = "raw";
+                    compressed = "zlib";
+                },
+                {
+                    filename = "bbb-image-@@MACHINE@@.rootfs.ext4.gz";
+                    device = "/dev/mmcblk0p3";
+                    type = "raw";
+                    compressed = "zlib";
+                }
+            );
+
+            bootenv: (
+                {
+                    name = "rootpart";
+                    value = "2";
+                },
+                {
+                    name = "ab_count";
+                    value = "0";
+                }
+            );
+        };
+
         root_a:
         {
             images: (
@@ -28,6 +57,7 @@ software =
                 }
             );
         };
+
         root_b:
         {
             images: (
@@ -50,6 +80,5 @@ software =
                 }
             );
         };
-
     };
 };

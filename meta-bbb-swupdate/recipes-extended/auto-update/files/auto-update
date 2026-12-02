@@ -27,11 +27,7 @@ case "$1" in
             exit 1
         fi
 
-        if ! swupdate -v -e stable,root_b -i "$MNT/update.swu"; then
-            echo "Update failed" >&2
-            exit 1
-        fi
-        if ! swupdate -v -e stable,root_a -i "$MNT/update.swu"; then
+        if ! swupdate -v -e stable,factory -i "$MNT/update.swu"; then
             echo "Update failed" >&2
             exit 1
         fi
