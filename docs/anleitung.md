@@ -117,12 +117,12 @@ mkdir -p ~/src/bbb-aes67-lab/conf && git -C ~/src/bbb-aes67-lab init
 cat > ~/src/bbb-aes67-lab/conf/local.inc <<'EOF'
 BB_NUMBER_THREADS = "8"
 PARALLEL_MAKE = "-j 8"
-EXTRA_IMAGE_FEATURES += "ssh-server-dropbear tools-debug"
+EXTRA_IMAGE_FEATURES:append:pn-bbb-image = " ssh-server-dropbear tools-debug"
 EOF
 echo "require $HOME/src/bbb-aes67-lab/conf/local.inc" >> conf/local.conf
 ```
 
-Weniger Threads verhindern, dass WSL der Speicher ausgeht. `ssh-server-dropbear` erlaubt `ssh` und `scp` aufs Board, `tools-debug` bringt Werkzeuge wie `gdb` und `strace` mit.
+Weniger Threads verhindern, dass WSL der Speicher ausgeht. `ssh-server-dropbear` erlaubt `ssh` und `scp` aufs Board, `tools-debug` bringt Werkzeuge wie `gdb` und `strace` mit. `:pn-bbb-image` beschränkt beides auf das eigene Image `bbb-image` (gleich im Anschluss). Ohne die Einschränkung gälte es für jedes Image, und `swupdate-image` aus Abschnitt 23 würde nicht gebaut: Es erbt nur `image`, nicht `core-image`, und kennt `tools-debug` nicht.
 
 In `local.inc` gehören nur Einstellungen für den Build-Rechner und die Entwicklung. Pakete für das Board kommen in ein eigenes Image. Per `IMAGE_INSTALL` in `local.inc` würden sie in jedem gebauten Image landen.
 
@@ -1779,6 +1779,373 @@ Echter Ablauf über den Browser:
 - Ein hängendes Programm im User-Space führt nicht zum Neustart. Dafür fehlt ein Dienst, der `/dev/watchdog` bedient.
 - `ustate=3` bleibt stehen, bis jemand es zurücksetzt. Es wird nirgends gemeldet.
 - `boot.cmd` und die U-Boot-Programme ändert kein Update. Änderungen daran brauchen eine neu beschriebene Karte bzw. das Kopieren ins eMMC.
+
+## 23. Update-System vom USB-Stick
+
+Wenn A und B beide nicht starten, hilft der Rückfall aus Abschnitt 22 nicht mehr. Dafür gibt es ein kleines Linux mit SWUpdate, das aus dem RAM läuft und von der Boot-Partition startet. Ein USB-Stick mit `update.swu` stellt damit ein Board mit zerstörtem A und B wieder her, wie ein Werksreset.
+
+### Bauweise
+
+SWUpdate kennt zwei Grundformen: „Double copy“ (A/B, Abschnitt 20 bis 22) und „Single copy“, bei der jedes Update über ein eigenes kleines System läuft. Hier wird die zweite Form nur als Ausnahmeweg genutzt. Normale Updates schreibt weiter das laufende System in die andere Seite.
+
+- Das Update-System läuft aus dem RAM. Es braucht keine eigene Partition, und es kann A und B überschreiben, weil keine davon eingehängt ist.
+- Es nutzt denselben `zImage` und Device Tree wie A und B. Der Kernel kann ein initramfs auspacken (`CONFIG_BLK_DEV_INITRD=y`).
+- initramfs statt initrd: Ein initrd ist ein ext4-Abbild in einer RAM-Disk fester Größe (`CONFIG_BLK_DEV_RAM_SIZE`). Ein initramfs ist ein cpio-Archiv, das der Kernel in ein `tmpfs` auspackt. Es wächst mit dem Inhalt, und der Kernel startet daraus `/init`, ohne `root=`.
+- Kernel, Device Tree und Update-System liegen in der Boot-Partition, die kein Update verändert.
+
+### Update-System bauen
+
+meta-swupdate bringt das Rezept `swupdate-image` mit (`recipes-extended/images/swupdate-image.bb`). Es baut standardmäßig ein initrd (`IMAGE_FSTYPES = "ext4.gz.u-boot"`).
+
+`meta-bbb-swupdate/recipes-extended/images/swupdate-image.bbappend`:
+
+```
+IMAGE_FSTYPES = "cpio.gz.u-boot"
+IMAGE_INSTALL:append = " init-ifupdown hwrevision libgcc libubootenv-bin u-boot-env auto-update"
+
+create_uboot_dir() {
+    install -d ${IMAGE_ROOTFS}/uboot
+}
+ROOTFS_POSTPROCESS_COMMAND += "create_uboot_dir"
+```
+
+| Paket | Wozu |
+| --- | --- |
+| `init-ifupdown` | `/etc/network/interfaces`, ohne bekommt `eth0` keine Adresse und die Webseite ist nicht erreichbar |
+| `hwrevision` | `/etc/hwrevision` für `hardware-compatibility` in `sw-description` |
+| `libgcc` | wird von `swupdate` zur Laufzeit gebraucht, fehlt sonst im kleinen Image |
+| `libubootenv-bin`, `u-boot-env` | `fw_printenv`/`fw_setenv` und `fw_env.config` für den `bootenv`-Teil |
+| `auto-update` | Installation vom Stick ohne Eingriff, siehe unten |
+
+`/uboot` ist der Einhängepunkt aus der fstab (`base-files`, Abschnitt 21), sonst findet `fw_setenv` die Umgebung nicht. `/data` fehlt absichtlich, `mount -a` überspringt den Eintrag.
+
+`swupdate-image` erbt nur `image`, nicht `core-image`. Image-Features wie `tools-debug` kennt es nicht. Deshalb gelten die `EXTRA_IMAGE_FEATURES` in `local.inc` nur für `bbb-image` (Abschnitt 4).
+
+```bash
+bitbake swupdate-image
+ls -lL tmp/deploy/images/beaglebone-yocto/swupdate-image-beaglebone-yocto.rootfs.cpio.gz.u-boot
+```
+
+Das Ergebnis hat etwa 7 MB.
+
+### Von Hand starten
+
+Die Datei nach `/uboot` kopieren und am U-Boot-Prompt starten:
+
+```
+=> fatload mmc 0:1 0x82000000 zImage
+=> fatload mmc 0:1 0x88000000 am335x-boneblack.dtb
+=> fatload mmc 0:1 0x88080000 swupdate-image.cpio.gz.u-boot
+=> setenv bootargs console=ttyS0,115200n8
+=> bootz 0x82000000 0x88080000 0x88000000
+```
+
+`bootz` bekommt Kernel, initramfs und Device Tree. Mit U-Boot-Kopf (`.u-boot`) reicht für das initramfs die Adresse, ohne Kopf bräuchte es `<adresse>:<größe>`. Die Adressen sind `kernel_addr_r`, `ramdisk_addr_r` und `fdt_addr_r`.
+
+Im Update-System zeigt `mount` `rootfs on / type rootfs`. Keine Partition von A oder B ist eingehängt.
+
+Update von Hand vom Stick:
+
+```sh
+mkdir -p /mnt/usb
+mount /dev/sda1 /mnt/usb
+swupdate -v -e stable,root_b -i /mnt/usb/update-image-beaglebone-yocto.rootfs.swu
+swupdate -v -e stable,root_a -i /mnt/usb/update-image-beaglebone-yocto.rootfs.swu
+```
+
+`updatepartdetect` hilft hier nicht: Es gibt kein `root=` in `/proc/cmdline`. Die Auswahl kommt von Hand. `root_a` zuletzt, damit `rootpart=2` stehen bleibt.
+
+**Vor dem Kopieren die Version in der `.swu` prüfen.** Nach dem Test mit `BBB_BROKEN` (Abschnitt 22) lag noch die kaputte `.swu` im Deploy-Verzeichnis, weil nach dem Aufräumen nicht neu gebaut war:
+
+```bash
+cpio -i --to-stdout sw-description < tmp/deploy/images/beaglebone-yocto/update-image-beaglebone-yocto.rootfs.swu | grep version
+```
+
+### In die Boot-Partition
+
+`bbb-image.bbappend`:
+
+```
+IMAGE_BOOT_FILES:append = " boot.scr swupdate-image-${MACHINE}.rootfs.cpio.gz.u-boot;swupdate-image.cpio.gz.u-boot"
+# wic liest das Update-System nur aus dem Deploy-Verzeichnis, also vorher bauen
+do_image_wic[depends] += "swupdate-image:do_image_complete"
+```
+
+- `quelle;ziel` benennt beim Kopieren um. In der FAT-Partition steht der kurze Name.
+- wic kopiert nur, was im Deploy-Verzeichnis liegt. Für `zImage`, `MLO` und `boot.scr` gibt es schon Abhängigkeiten: `virtual/bootloader:do_deploy` in `beaglebone-yocto.conf` und `do_image_wic[recrdeptask] += "do_deploy"` in `image_types_wic.bbclass`. `bbb-image` hängt aber nicht von `swupdate-image` ab, und ein Image hat kein `do_deploy`. Ohne die eigene Abhängigkeit fehlt die Datei im frischen Build, oder wic packt still eine alte ein.
+
+```bash
+bitbake-getvar -r bbb-image -f depends --value do_image_wic
+```
+
+Belegt sind etwa 18,6 MB der 64 MiB (`zImage` 9 MB, Update-System 7 MB, `u-boot.img` 1,5 MB, Rest klein).
+
+Die `.wic` liegt nur gepackt vor (`.wic.zst`). `wic ls` braucht eine entpackte Datei und `parted` im Sysroot. Einfacher auf dem Board: `ls -l /uboot`.
+
+### Auslöser in boot.cmd
+
+Das Update-System startet bei einem der drei Auslöser:
+
+| Auslöser | Gesetzt von |
+| --- | --- |
+| `rescue=1` | Linux mit `fw_setenv rescue 1`, z. B. für einen Werksreset |
+| `recovery_status=in_progress` | SWUpdate am Anfang eines Updates, bei Erfolg gelöscht |
+| `update.swu` auf `usb 0:1` | Stick steckt beim Start |
+
+Und als letzter Ausweg, wenn weder A noch B starten. `meta-bbb-swupdate/recipes-bsp/u-boot/files/boot.cmd` nach den Vorgaben für `rootpart`, `ab_limit` und `ab_count`:
+
+```
+# Auslöser für das Update-System prüfen
+
+setenv rescue_reason
+if test "${rescue}" = "1"; then
+    setenv rescue_reason "rescue=1"
+fi
+if test "${recovery_status}" = "in_progress"; then
+    setenv rescue_reason "recovery_status=in_progress"
+fi
+if test -z "${rescue_reason}"; then
+    usb start
+    if test -e usb 0:1 update.swu; then
+        setenv rescue_reason "update.swu on USB"
+    fi
+fi
+
+# Reihenfolge der Versuche: mit Auslöser zuerst das Update-System, sonst
+# zuerst A/B. Der jeweils andere Weg bleibt als Ersatz, falls der erste
+# nicht startet. Ein erfolgreiches bootz kehrt nicht zurück.
+if test -n "${rescue_reason}"; then
+    setenv ab_steps "rescue ab"
+else
+    setenv ab_steps "ab rescue"
+fi
+
+for ab_step in ${ab_steps}; do
+
+    if test "${ab_step}" = "rescue"; then
+        if test -z "${rescue_reason}"; then
+            setenv rescue_reason "no bootable side"
+        fi
+        echo "A/B: Update system: ${rescue_reason}"
+        if load ${devtype} ${devnum}:1 ${kernel_addr_r} zImage && load ${devtype} ${devnum}:1 ${fdt_addr_r} ${fdtfile} && load ${devtype} ${devnum}:1 ${ramdisk_addr_r} swupdate-image.cpio.gz.u-boot; then
+            setenv bootargs console=ttyS0,115200n8 panic=5 omap_wdt.early_enable=1
+            bootz ${kernel_addr_r} ${ramdisk_addr_r} ${fdt_addr_r}
+        fi
+        echo "A/B: Update system: failed to start"
+    fi
+
+    if test "${ab_step}" = "ab"; then
+        # Rückfall nach zu vielen Starts im Test (Schritt 7)
+        if test "${ustate}" = "1"; then
+            ...                    # unverändert aus Abschnitt 22
+        fi
+
+        if test "${rootpart}" = "2"; then
+            setenv otherpart 3
+        else
+            setenv otherpart 2
+        fi
+
+        # Erst die aktive Seite, dann die andere
+        for ab_part in ${rootpart} ${otherpart}; do
+            echo "A/B: booting from ${devtype} ${devnum}:${ab_part}"
+            if load ${devtype} ${devnum}:${ab_part} ${kernel_addr_r} /boot/zImage && load ${devtype} ${devnum}:${ab_part} ${fdt_addr_r} /boot/${fdtfile} && part uuid ${devtype} ${devnum}:${ab_part} rootuuid; then
+                if test "${ab_part}" != "${rootpart}"; then
+                    # Aktive Seite lädt nicht: dauerhaft auf die andere
+                    # wechseln, ein Update im Test gilt als gescheitert
+                    echo "A/B: rootpart ${rootpart} not loadable, switching to rootpart ${ab_part}"
+                    setenv rootpart ${ab_part}
+                    if test "${ustate}" = "1"; then
+                        setenv ustate 3
+                    fi
+                    setenv ab_count 0
+                    saveenv
+                fi
+                setenv bootargs console=ttyS0,115200 panic=5 omap_wdt.early_enable=1 root=PARTUUID=${rootuuid} rootwait
+                bootz ${kernel_addr_r} - ${fdt_addr_r}
+            fi
+            echo "A/B: ${devtype} ${devnum}:${ab_part} failed to start"
+        done
+    fi
+
+done
+
+echo "A/B: nothing bootable"
+```
+
+- Die Auslöser werden vor dem Zähler geprüft. Ein Start des Update-Systems zählt nicht als Fehlstart, und ein Auslöser hat Vorrang vor der A/B-Logik.
+- `usb start` läuft nur, wenn noch kein Auslöser gegriffen hat. Ohne Stick kostet es etwa eine Sekunde.
+- U-Boot kennt `test`, aber nicht `[ … ]` (`cmd/test.c`). Mehrere Auslöser gehören mit `||` verbunden, nicht mit `&&`, deshalb hier einzeln mit `rescue_reason`.
+- `setenv rescue_reason` ohne Wert löscht die Variable. Ein `saveenv` ist dafür nicht nötig, sie gilt nur für diesen Start.
+- Die äußere Schleife enthält jeden Weg nur einmal, jeder ist Ersatz für den anderen. Das Muster `for … in ${variable}` verwendet U-Boot selbst (`for target in ${boot_targets}` in `include/config_distro_bootcmd.h`).
+- U-Boot bemerkt zwei von drei Fehlerarten: `load` scheitert (Partition zerstört, Datei fehlt), oder `bootz` kehrt zurück (`zimage: Bad magic!`). Was nach dem Sprung in den Kernel schiefgeht, fangen `panic=5`, Watchdog und `ab_count` ab (Abschnitt 22).
+- `bootz` nur nach erfolgreichem `load`: Sonst läge an `kernel_addr_r` womöglich noch der Kernel der anderen Seite.
+- Lädt nur die andere Seite, wird `rootpart` dauerhaft umgestellt, mit `ustate=3` bei einem Update im Test. Würde nur dieser Start umgeleitet, bestätigte `update-confirm` ein Update, das nie lief, und jeder Start versuchte erst die kaputte Seite.
+- Die Bedingungen mit `&&` stehen in einer Zeile. Der alte Hush-Parser (`CONFIG_HUSH_OLD_PARSER=y`) ist bei Zeilenumbrüchen nach `&&` nicht verlässlich.
+- `ab_steps`, `otherpart` und `rescue_reason` landen bei einem `saveenv` mit in `uboot.env`. Das schadet nicht, das Skript setzt sie bei jedem Start neu.
+
+Ohne die Schleife endet ein Board mit zerstörtem A und B in U-Boots eigenem `bootcmd`: eMMC, EFI, dann DHCP und TFTP, das sehr lange wiederholt.
+
+### USB in U-Boot
+
+`Bus usb@47401800: Port not available` bedeutet: Der Controller ist nicht innerhalb einer Sekunde in den Host-Modus gewechselt. `musb_lowlevel_init()` in `drivers/usb/musb-new/musb_uboot.c` wartet fest 1000 ms auf das Bit `HM` im Register `DEVCTL`, sonst `-ENODEV`. Ohne Stick ist das normal.
+
+Mit Stick lässt sich die Zeit am Prompt messen. `0x47401c60` ist `DEVCTL` des zweiten Controllers (`0x47401c00 + 0x60`):
+
+```
+=> usb start
+=> mw.b 47401c60 0; sleep 2; mw.b 47401c60 1; sleep 1; md.b 47401c60 1
+47401c60: 19
+=> mw.b 47401c60 0; sleep 2; mw.b 47401c60 1; sleep 3; md.b 47401c60 1
+47401c60: 5d
+```
+
+`0x19`: Sitzung an, VBUS gültig, aber noch kein Gerät. `0x5d`: Host-Modus, Full-Speed-Gerät erkannt. Der erste Stick brauchte länger als eine Sekunde, ein anderer wurde sofort erkannt. **Nicht jeder Stick taugt als Rettungsstick**, vorher mit `usb start` am Prompt testen.
+
+### Automatisch installieren
+
+meta-swupdate bringt `swupdate-usb` mit, eine udev-Regel und eine systemd-Unit. Das passt nicht: Das Update-System nutzt sysvinit und hat weder udev noch mdev (`USE_DEVFS = "1"` in `swupdate-image.inc`, `/dev/sda1` legt der Kernel per devtmpfs an). Stattdessen ein Init-Skript im eigenen Rezept `meta-bbb-swupdate/recipes-extended/auto-update/auto-update.bb`, aufgebaut wie `update-confirm` (Abschnitt 22) mit `INITSCRIPT_PARAMS = "start 99 2 3 4 5 ."` und `RDEPENDS:${PN} += "swupdate libubootenv-bin"`.
+
+`files/auto-update`:
+
+```sh
+#!/bin/sh
+
+DEV=/dev/sda1
+TIMEOUT=10
+MNT=/mnt/usb
+
+case "$1" in
+    start)
+        i=0
+        while [ ! -b "$DEV" ]; do
+            if [ "$i" -ge "$TIMEOUT" ]; then
+                echo "$DEV not found" >&2
+                exit 1
+            fi
+            sleep 1
+            i=$((i + 1))
+        done
+
+        mkdir -p "$MNT"
+        if ! mount "$DEV" "$MNT"; then
+            echo "Error mounting $DEV" >&2
+            exit 1
+        fi
+
+        if [ ! -f "$MNT/update.swu" ]; then
+            echo "No update file found" >&2
+            exit 1
+        fi
+
+        if ! swupdate -v -e stable,factory -i "$MNT/update.swu"; then
+            echo "Update failed" >&2
+            exit 1
+        fi
+
+        fw_setenv rescue
+
+        # Warten bis der Stick entfernt wird
+        umount "$MNT"
+        rmdir "$MNT"
+        echo "Please remove the USB stick..."
+        while [ -b "$DEV" ]; do
+            sleep 1
+        done
+
+        reboot
+        ;;
+esac
+```
+
+- Linux erkennt den Stick erst nach einigen Sekunden, daher die Schleife.
+- `swupdate -i` statt `swupdate-client`: Ohne Dateiname liest `swupdate-client` von der Standardeingabe. Und der laufende Daemon lehnt eine Auswahl über IPC ab, solange er nicht mit `-q` (`--accepted-select`) gestartet wurde (`is_selection_allowed()` in `core/network_thread.c`).
+- Bei einem Fehler endet das Skript, das Board bleibt im Update-System. Ein Neustart würde bei einer kaputten `.swu` endlos wiederholen.
+- **Der Stick muss vor dem Neustart weg.** Sonst findet U-Boot `update.swu` wieder, und alles beginnt von vorn. Das Skript wartet deshalb, bis `/dev/sda1` verschwindet.
+- `mount a || echo … && exit 1` wäre falsch: `||` und `&&` haben denselben Rang, die Zeile endet immer mit `exit 1`. Deshalb `if !`.
+- In `/etc/inittab` steht `l5:5:wait:/etc/init.d/rc 5`. Die Konsole bekommt erst einen Login, wenn alle Init-Skripte fertig sind. Während Update und Warten gibt es keinen Login, die Webseite (`S70swupdate`) läuft aber.
+
+### Werksreset auf A und B
+
+Nur A zu schreiben reicht nicht: Ein kaputtes B bliebe zurück, und der Rückfall aus Abschnitt 22 würde später darauf führen. Genau das ist beim ersten Versuch passiert: A mit einer kaputten `.swu` geschrieben, drei Fehlstarts, Rückfall auf B, das ebenfalls kaputt war, und dort Panic ohne Ende, weil bei `ustate=3` nicht mehr gezählt wird.
+
+Eine dritte Collection in `sw-description`:
+
+```
+factory:
+{
+    images: (
+        {
+            filename = "bbb-image-@@MACHINE@@.rootfs.ext4.gz";
+            device = "/dev/mmcblk0p2";
+            type = "raw";
+            compressed = "zlib";
+        },
+        {
+            filename = "bbb-image-@@MACHINE@@.rootfs.ext4.gz";
+            device = "/dev/mmcblk0p3";
+            type = "raw";
+            compressed = "zlib";
+        }
+    );
+
+    bootenv: (
+        {
+            name = "rootpart";
+            value = "2";
+        },
+        {
+            name = "ab_count";
+            value = "0";
+        }
+    );
+};
+```
+
+- Dieselbe Datei für zwei Images ist erlaubt. `check_if_required()` in `core/installer.c` ordnet jede Datei der `.swu` allen passenden Images zu. Die Datei wird einmal nach `TMPDIR` entpackt, jedes Image installiert aus dieser Kopie. Verboten ist das nur mit `installed-directly = true` („stream to several handlers unsupported“).
+- Die Kopie liegt im RAM. Das `ext4.gz` hat 34 MB, das `rootfs` des Update-Systems etwa 230 MB.
+- `bootenv` wird erst nach allen Images gesetzt. Die Reihenfolge der Images spielt keine Rolle.
+
+### Prüfen
+
+`boot.scr` und `swupdate-image.cpio.gz.u-boot` ändert kein Update. Nach dem Bau von Hand nach `/uboot` kopieren:
+
+```bash
+bitbake u-boot swupdate-image update-image
+scp tmp/deploy/images/beaglebone-yocto/boot.scr root@<board>:/uboot/boot.scr
+scp tmp/deploy/images/beaglebone-yocto/swupdate-image-beaglebone-yocto.rootfs.cpio.gz.u-boot \
+    root@<board>:/uboot/swupdate-image.cpio.gz.u-boot
+```
+
+Die `.swu` mit `cp -L` als `update.swu` auf den Stick (FAT32).
+
+| Test | Vorbereitung | Erwartet |
+| --- | --- | --- |
+| kein Auslöser | Stick ab | `A/B: booting from mmc 0:2`, A startet |
+| `rescue=1` | `fw_setenv rescue 1`, kein Stick | Update-System, nach 10 s `/dev/sda1 not found`, Login |
+| `recovery_status` | `fw_setenv recovery_status in_progress` | Update-System |
+| Stick ohne `update.swu` | `rescue=1` | `No update file found`, Login |
+| A zerstört | im Update-System `dd` auf `mmcblk0p2` | `switching to rootpart 3`, B startet |
+| A und B zerstört | `dd` auf beide | `Update system: no bootable side`, mit Stick Werksreset, danach A |
+| Update-System fehlt | `rescue=1`, Datei in `/uboot` umbenennen | `Update system: failed to start`, A startet |
+
+Nach dem Werksreset: `cat /proc/cmdline` endet auf `-02`, `fw_printenv rootpart ustate ab_count` zeigt `2`, `0`, `0`. Mit `fw_setenv rootpart 3` startet auch B.
+
+**`dd` nur im Update-System.** Beide Systeme melden sich als `root@beaglebone-yocto`. Vorher prüfen:
+
+```sh
+mount | grep " on / "
+```
+
+Im Update-System steht dort `rootfs on / type rootfs`. Im laufenden A zerstört `dd` das eigene Root-Dateisystem, danach findet die Shell nicht einmal `reboot` („Structure needs cleaning“). Neustart dann ohne Programme von der Karte: `echo s > /proc/sysrq-trigger`, `echo b > /proc/sysrq-trigger`.
+
+### Grenzen dieses Aufbaus
+
+- `recovery_status=in_progress` nach einem abgebrochenen Update aus dem laufenden A startet das Update-System, obwohl A in Ordnung ist. Ohne Stick bleibt das Board dort bei jedem Start, bis jemand die Variable löscht.
+- Nichts verhindert `swupdate -e stable,factory -i …` von Hand im laufenden A. Webseite und `swupdate-client` sind geschützt (Auswahl fest per `-e`, kein `-q`). Abhilfe wäre ein `preinstall`-Skript nur in `factory`, das abbricht, wenn `/proc/cmdline` ein `root=` enthält.
+- Update-System und A/B haben denselben Hostnamen.
+- Der Stick muss `/dev/sda1` sein, U-Boot sucht `usb 0:1`. Langsame Sticks erkennt U-Boot nicht.
+- Das Update-System selbst ändert kein Update. Neue Versionen kommen nur über eine neu beschriebene Karte oder von Hand nach `/uboot`.
 
 ## Quellen
 
