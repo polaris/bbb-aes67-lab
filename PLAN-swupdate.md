@@ -297,6 +297,8 @@ Lernfragen:
 
 ## Schritt 10: Signierte Updates
 
+> **Zurückgestellt am 2026-12-21.** Weiter geht es mit AES67. Das Prinzip (Schlüsselpaar, Prüfung vor der Installation) kommt später bei MCUboot unter Zephyr wieder.
+
 - **Was:** Die `.swu` beim Bauen signieren, auf dem Board nur signierte Updates annehmen.
 - **Ziel:** Nur Updates aus der eigenen Quelle landen auf dem Gerät.
 - **Am Ende:** Ein unsigniertes oder falsch signiertes Update wird abgelehnt, ein richtig signiertes installiert.
