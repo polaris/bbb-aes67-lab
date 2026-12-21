@@ -1,0 +1,25 @@
+#!/bin/sh
+
+DAEMON=/usr/sbin/ptp4l
+test -x "$DAEMON" || exit 0
+
+case "$1" in
+    start)
+        start-stop-daemon -S -b -m -p /var/run/ptp4l.pid -x "$DAEMON" -- -f /etc/linuxptp/ptp4l.conf
+        ;;
+    stop)
+        start-stop-daemon -K -p /var/run/ptp4l.pid
+        rm -f /var/run/ptp4l.pid
+        ;;
+    restart)
+        start-stop-daemon -K -p /var/run/ptp4l.pid
+        sleep 1
+        start-stop-daemon -S -b -m -p /var/run/ptp4l.pid -x "$DAEMON" -- -f /etc/linuxptp/ptp4l.conf
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart}" >&2
+        exit 1
+        ;;
+esac
+
+exit 0
