@@ -266,6 +266,11 @@ Lernfragen:
 
 ## Schritt 9: Schreibgeschütztes Root-Dateisystem mit Overlay für /etc
 
+> **Zurückgestellt am 2026-12-21.** Die Grundlage aus Schritt 1 bis 8 reicht vorerst, weiter geht es mit AES67 (siehe `README.md`). Stand bei der Unterbrechung:
+> - Schreibstellen auf dem beschreibbaren System ermittelt: alle Dateien, deren Zeitstempel von dem aus dem Build abweicht (`stat -c %Y /bin/busybox` als Bezug, `find / -xdev -exec stat -c '%Y %n' {} +`). Echte Schreibstellen sind nur `/etc/dropbear/*`, `/etc/resolv.conf`, `/etc/timestamp`, `/etc/volatile.cache`, `/home/root/.ash_history` und `/var/lib/urandom/random-seed`. `fw_setenv` und `ptp4l` schreiben nur nach `/uboot` und in den `tmpfs`.
+> - `read-only-rootfs` hängt `ro` nur an `APPEND` an (syslinux, grub). Die eigene `boot.cmd` braucht `ro` selbst in den `bootargs`, sonst hängt der Kernel `/` zuerst beschreibbar ein und erst `checkroot.sh` schaltet auf `ro`.
+> - Ohne `overlayfs-etc` erzeugt Dropbear bei jedem Start einen neuen Host-Schlüssel. `read-only-rootfs` allein ist deshalb kein brauchbarer Zwischenstand.
+
 - **Was:** Das Root-Dateisystem nur lesbar einhängen und `/etc` als Overlay auf die `data`-Partition legen.
 - **Ziel:** A und B bleiben genau das, was das Update geschrieben hat. Sonst gehen Änderungen beim Wechsel auf die andere Seite verloren, oder A und B unterscheiden sich unbemerkt.
 - **Am Ende:** Schreiben ins Root-Dateisystem scheitert, Änderungen in `/etc` überleben Neustart und Seitenwechsel.
@@ -313,6 +318,8 @@ Lernfragen:
 2. Wie würdest du einen Schlüssel austauschen, ohne Geräte im Feld zu verlieren?
 
 ## Schritt 11: Umzug ins eMMC
+
+> **Zurückgestellt am 2026-12-21.** Betrifft nur den BeagleBone und bringt für AES67 und den späteren Schritt zu Zephyr wenig Neues.
 
 - **Was:** Das ganze System ins eMMC bringen, die U-Boot-Umgebung roh und redundant speichern und feste Gerätenamen entfernen.
 - **Ziel:** Ein Zustand wie bei einem Produkt: Das Board startet ohne Karte, und auf dem Gerät ist nie ein `saveenv` nötig.
