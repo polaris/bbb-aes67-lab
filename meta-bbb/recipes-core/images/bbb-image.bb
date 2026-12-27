@@ -1,7 +1,7 @@
 SUMMARY = "Image für das AES67-Labor"
 require recipes-core/images/core-image-minimal.bb
 
-IMAGE_INSTALL:append = " ethtool linuxptp"
+IMAGE_INSTALL:append = " ethtool linuxptp linuxptp-phc2sys-init"
 
 add_bbb_version_to_rootfs() {
     echo "${BBB_VERSION}" > ${IMAGE_ROOTFS}${sysconfdir}/bbb-version

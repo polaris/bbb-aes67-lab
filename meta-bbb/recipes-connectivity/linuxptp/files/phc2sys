@@ -1,0 +1,25 @@
+#!/bin/sh
+
+DAEMON=/usr/sbin/phc2sys
+test -x "$DAEMON" || exit 0
+
+case "$1" in
+    start)
+        start-stop-daemon -S -b -m -p /var/run/phc2sys.pid -x "$DAEMON" -- -s eth0 -c CLOCK_REALTIME -w -u 60
+        ;;
+    stop)
+        start-stop-daemon -K -p /var/run/phc2sys.pid
+        rm -f /var/run/phc2sys.pid
+        ;;
+    restart)
+        start-stop-daemon -K -p /var/run/phc2sys.pid
+        sleep 1
+        start-stop-daemon -S -b -m -p /var/run/phc2sys.pid -x "$DAEMON" -- -s eth0 -c CLOCK_REALTIME -w -u 60
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart}" >&2
+        exit 1
+        ;;
+esac
+
+exit 0
