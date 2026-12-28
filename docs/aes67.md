@@ -1,0 +1,246 @@
+# AES67 auf dem BeagleBone Black
+
+Dez 28, 2026 · @Jan Deinhard
+
+Ziel: ein eigener AES67-Stack in C++, zuerst unter Linux auf dem BeagleBone Black, später unter Zephyr auf einem STM32. Grundlage ist das Image aus `docs/anleitung.md` mit PTP (Abschnitte 11 bis 15) und SWUpdate (Abschnitte 16 bis 23). Der Plan dazu steht in `PLAN-aes67.md`.
+
+## 1. Arbeitsumgebung
+
+Nach dem Einschalten läuft PTP ohne Handarbeit: `ptp4l` und `phc2sys` starten als Dienste. Eigener Code wird mit einem Yocto-SDK übersetzt und per `scp` nach `/data` kopiert.
+
+### ptp4l mit Konfigurationsdatei
+
+`ptp4l` liest eine Konfigurationsdatei nur mit `-f`. Jede Option der Datei gibt es auch als lange Option auf der Kommandozeile, die Kommandozeile gewinnt. Was fehlt, nimmt den eingebauten Standard (gleich `configs/default.cfg` im Quellcode). In der Datei steht deshalb nur, was vom Standard abweicht:
+
+```ini
+[global]
+clientOnly          1
+priority1           255
+dscp_event          46
+dscp_general        46
+verbose             0
+summary_interval    6
+
+[eth0]
+```
+
+- `clientOnly 1` ersetzt `-s`. Der alte Name `slaveOnly` geht noch, gibt aber eine Warnung aus.
+- `priority1 255` wie in Abschnitt 15 der Anleitung.
+- `dscp_event` und `dscp_general` 46 (EF) passen zur Queue 8 im Switch (Abschnitt 13 der Anleitung). Standard ist 0.
+- `summary_interval 6`: eine Zusammenfassung alle 2⁶ = 64 s statt jede Sekunde. Der Wert ist ein Zweierlogarithmus, `ptp4l` rechnet die Zahl der Messungen aus dem Sync-Intervall des Masters aus.
+- Der Abschnitt `[eth0]` ersetzt `-i eth0`.
+- `time_stamping hardware` ist Standard und fehlt deshalb.
+
+Die Datei ersetzt in `linuxptp_%.bbappend` die mitgelieferte `/etc/linuxptp/ptp4l.conf` (eine Kopie von `default.cfg`).
+
+### Init-Skripte
+
+Das Rezept `linuxptp` aus `meta-oe` bringt nur systemd-Units mit, das Image nutzt sysvinit. Ein `bbappend` reicht, ein eigenes Rezept ist nicht nötig. `meta-bbb/recipes-connectivity/linuxptp/` enthält:
+
+| Datei | Zweck |
+| --- | --- |
+| `linuxptp_%.bbappend` | Konfiguration und beide Init-Skripte installieren, `update-rc.d` |
+| `files/ptp4l.conf` | Konfiguration wie oben |
+| `files/ptp4l` | Init-Skript für `ptp4l` |
+| `files/phc2sys` | Init-Skript für `phc2sys` |
+
+Beide Skripte folgen dem Muster von Dropbear: `start-stop-daemon -S -b -m -p /var/run/<name>.pid`. `-b` schickt das Programm in den Hintergrund. Das ist nötig, weil die rc-Skripte nacheinander laufen und ein Programm im Vordergrund den Start blockiert. `-m -p` legt die PID-Datei an, über die `stop` den richtigen Prozess beendet.
+
+`update-rc.d` kennt pro Paket nur ein `INITSCRIPT_NAME`. Für zwei Skripte bekommt `phc2sys` ein eigenes Paket:
+
+```bitbake
+PACKAGES =+ "${PN}-phc2sys-init"
+FILES:${PN}-phc2sys-init = "${sysconfdir}/init.d/phc2sys"
+RDEPENDS:${PN}-phc2sys-init = "${PN}"
+
+INITSCRIPT_PACKAGES = "${PN} ${PN}-phc2sys-init"
+INITSCRIPT_NAME:${PN} = "ptp4l"
+INITSCRIPT_PARAMS:${PN} = "start 20 2 3 4 5 . stop 75 0 1 6 ."
+INITSCRIPT_NAME:${PN}-phc2sys-init = "phc2sys"
+INITSCRIPT_PARAMS:${PN}-phc2sys-init = "start 30 2 3 4 5 . stop 70 0 1 6 ."
+```
+
+- `=+` hängt das Paket vorne an. Das erste Paket, dessen `FILES` passt, bekommt die Datei, sonst landete sie in `${PN}`.
+- `update-rc.d.bbclass` hängt beim Verpacken den Paketnamen an `OVERRIDES` an. Dadurch greifen `INITSCRIPT_NAME:<paket>` und `INITSCRIPT_PARAMS:<paket>`.
+- Kein `inherit allarch` wie in `auto-update.bb`: Das schaltet den Cross-Compiler ab, und linuxptp ist C-Code (Fehler `errno.h: No such file or directory`).
+- Reihenfolge: `phc2sys` startet nach `ptp4l` (S30 nach S20) und endet vorher (K70 vor K75). `ptp4l` endet vor dem Netz (K75 vor `K80networking`). Bei gleicher Nummer entscheidet der Name, `K80networking` liefe sonst vor `K80ptp4l`.
+
+Im Image `bbb-image.bb`:
+
+```bitbake
+IMAGE_INSTALL:append = " ethtool linuxptp linuxptp-phc2sys-init"
+```
+
+Prüfen auf dem Board:
+
+```bash
+ls /etc/rc5.d /etc/rc0.d            # S20ptp4l S30phc2sys, K70phc2sys K75ptp4l
+pgrep ptp4l; cat /var/run/ptp4l.pid
+pmc -u -b 0 'GET PORT_DATA_SET' | grep portState
+/etc/init.d/phc2sys restart          # neue PID
+```
+
+Die Meldungen stehen in `/var/log/messages`. BusyBox-syslogd schreibt in eine Datei, `logread` findet deshalb keinen Puffer. Er rotiert bei 200 KB und behält eine alte Datei.
+
+### phc2sys und die Zeitskala ARB
+
+Das Init-Skript startet:
+
+```bash
+phc2sys -s eth0 -c CLOCK_REALTIME -w -u 60
+```
+
+- `-w` wartet, bis `ptp4l` `SLAVE` meldet, und holt den UTC-Versatz vom Grandmaster. Läuft `ptp4l` noch nicht, schreibt `phc2sys` jede Sekunde „Waiting for ptp4l...“ und versucht es weiter.
+- `-u 60` schreibt eine Zusammenfassung pro 60 Messungen, also eine Zeile pro Minute.
+
+Der AVIO meldet die Zeitskala ARB statt PTP:
+
+```
+$ pmc -u -b 0 'GET TIME_PROPERTIES_DATA_SET'
+	currentUtcOffset      0
+	ptpTimescale          0
+	timeSource            0xa0
+```
+
+Weitere Werte des Grandmasters `001dc1.fffe.502785`: `priority1` 249, `clockClass` 248 (keine externe Referenz), `stepsRemoved` 1.
+
+Bei ARB nimmt `phc2sys -w` den Versatz 0 (`pmc_agent.c`). `CLOCK_REALTIME` ist damit gleich der PTP-Zeit des AVIO, und die beginnt beim letzten Start des AVIO:
+
+```
+$ date
+Thu Jan  1 02:16:59 UTC 1970
+```
+
+Ein `date -s` auf ein anderes Datum holt `phc2sys` sofort zurück. Der Kernel kennt keinen TAI-Versatz, `CLOCK_TAI` ist auf dem Board gleich `CLOCK_REALTIME`. Auf einem PC mit NTP liegen beide 37 s auseinander.
+
+Gemessen am Aufbau mit SG250 und AVIO:
+
+| Wert | Bedeutung | gemessen |
+| --- | --- | --- |
+| rms / max | Versatz Systemuhr zur PHC in ns | 26–31 / ca. 70 |
+| freq | Frequenzkorrektur der Systemuhr in ppb | ca. +43 300 (`ptp4l`: ca. +42 800) |
+| delay | Dauer des Auslesens der PHC in ns | ca. 600 |
+| `phc_ctl eth0 cmp` | PHC gegen `CLOCK_REALTIME` | 21 ns |
+
+Die erste Zusammenfassung von `phc2sys` enthält den Sprung der Systemuhr auf 1970 und zeigt deshalb ein riesiges `max` (zum Beispiel 1,52·10¹⁸ ns für einen Sprung von 2018 auf 1970).
+
+Folgen des Datums 1970:
+
+- Syslog und Dateizeiten tragen 1970. Ein Log lässt sich nur über die Laufzeit des Kernels (`[84.904]`) einem Ereignis zuordnen.
+- Zertifikate (TLS) und zeitabhängige Signaturen gelten 1970 nicht. Das betrifft spätere Updates über das Netz.
+- Die PTP-Zeit des ganzen Netzes beginnt bei jedem Start des AVIO neu. Er hängt per USB am PC: Ein Neustart des PCs oder ein Abbruch der USB-Versorgung setzt die PTP-Zeit zurück, und die RTP-Zeitstempel springen mit. Deshalb den AVIO über ein USB-Netzteil versorgen.
+
+### Zeit beim Start
+
+Das Board hat keine gepufferte Uhr. Die Zeit vor der Synchronisation kommt aus drei Quellen:
+
+1. Die RTC des AM335x startet nach einer Stromunterbrechung bei `2000-01-01 00:00:00` (`dmesg | grep rtc`). Bei einem Neustart ohne Stromunterbrechung läuft sie weiter.
+2. `bootmisc.sh` liest `/etc/timestamp` und stellt die Uhr darauf, wenn der Wert später liegt. Zurück stellt es nie.
+3. `save-rtc.sh` (S25 in `rc0` und `rc6`) schreibt beim Herunterfahren die aktuelle Uhrzeit nach `/etc/timestamp`.
+
+Ein frisch eingespieltes rootfs enthält in `/etc/timestamp` den Wert aus dem Build: Poky setzt `REPRODUCIBLE_TIMESTAMP_ROOTFS` auf 1520598896, also `2018-03-09 12:34:56`. Der erste Start nach einem Update beginnt deshalb 2018. Nach einem Herunterfahren mit Synchronisation steht dort 1970. Das ignoriert `bootmisc.sh`, und die Uhr startet mit dem Wert der RTC.
+
+### SDK
+
+```bash
+bitbake bbb-image -c populate_sdk
+tmp/deploy/sdk/poky-glibc-x86_64-bbb-image-cortexa8hf-neon-beaglebone-yocto-toolchain-6.0.4.sh -y -d ~/sdk/bbb-6.0.4
+```
+
+Ohne `-d` installiert das Skript nach `/opt/poky/6.0.4` und braucht `sudo`. Ein installiertes SDK darf nicht verschoben werden, die Pfade sind beim Installieren fest eingetragen. Ein symbolischer Link auf das Verzeichnis geht.
+
+Das SDK passt zu `bbb-image`: Sein Sysroot enthält die Bibliotheken und Header der Pakete im Image. Ein SDK aus `core-image-minimal` übersetzt den Code auch, kennt aber zum Beispiel später `alsa-lib` nicht.
+
+In jeder neuen Shell:
+
+```bash
+. ~/sdk/bbb-6.0.4/environment-setup-cortexa8hf-neon-poky-linux-gnueabi
+which cmake          # ~/sdk/bbb-6.0.4/sysroots/x86_64-pokysdk-linux/usr/bin/cmake
+echo $CXX            # arm-poky-linux-gnueabi-g++ -mfpu=neon -mfloat-abi=hard -mcpu=cortex-a8 ...
+```
+
+Das Skript setzt `CMAKE_TOOLCHAIN_FILE`. CMake liest diese Umgebungsvariable von sich aus.
+
+### CMake-Gerüst
+
+Der Code liegt unter `aes67/`:
+
+| Verzeichnis | Inhalt |
+| --- | --- |
+| `core/` | `aes67-core`: portables C++17 ohne Header des Betriebssystems, ohne Exceptions und RTTI |
+| `platform/linux/` | Uhren über `clock_gettime`, später Sockets und ALSA |
+| `apps/clock-info/` | zeigt die Uhren und den RTP-Zeitstempel bei 48 kHz |
+| `tests/` | Tests für den Kern, laufen auf dem PC |
+
+Die erste Funktion im Kern rechnet den RTP-Zeitstempel zu einer PTP-Zeit aus: (Samples seit der PTP-Epoche + Offset aus `a=mediaclk:direct=`) mod 2³².
+
+Bauen auf dem PC mit Tests:
+
+```bash
+cd aes67
+cmake --preset native
+cmake --build --preset native
+ctest --preset native
+```
+
+Bauen für das Board und starten:
+
+```bash
+. ~/sdk/bbb-6.0.4/environment-setup-cortexa8hf-neon-poky-linux-gnueabi
+cmake --preset bbb
+cmake --build --preset bbb
+scp build/bbb/apps/clock-info root@<Board-IP>:/data/
+ssh root@<Board-IP> /data/clock-info
+```
+
+Ohne geladenes SDK bricht das Preset `bbb` ab (`Not cross-compiling`), statt still für den PC zu bauen. Mit dem SDK sind die Tests abgeschaltet.
+
+```
+$ file build/native/apps/clock-info build/bbb/apps/clock-info
+build/native/apps/clock-info: ELF 64-bit LSB pie executable, x86-64, ... interpreter /lib64/ld-linux-x86-64.so.2
+build/bbb/apps/clock-info:    ELF 32-bit LSB pie executable, ARM, EABI5 ... interpreter /lib/ld-linux-armhf.so.3
+```
+
+`scp` braucht etwa 0,3 s. `/data` überlebt den Wechsel zwischen A und B.
+
+### Prüfen
+
+Nach einem Kaltstart, ohne Anmeldung:
+
+```bash
+pmc -u -b 0 'GET PORT_DATA_SET' | grep portState    # SLAVE
+pgrep -l phc2sys
+date                                                # Zeit des AVIO, 1970
+```
+
+In einem Fall dauerte es nach dem Einschalten etwa eine Minute, bis das Board eine IPv4-Adresse hatte und per `ssh` erreichbar war. Die Ursache ist nicht untersucht.
+
+### Offen: PHY fehlt nach dem Einschalten
+
+Nach manchen Kaltstarts findet der Kernel den Ethernet-PHY (SMSC LAN8710A) nicht:
+
+```
+mdio_bus 4a101000.mdio: MDIO device at address 0 is missing.
+cpsw-switch 4a100000.switch: phy "/ocp/.../mdio@1000/ethernet-phy@0" not found on slave 0
+```
+
+Erkennbar ist der Fehler so:
+
+- `eth0` hat keine IPv4-Adresse, `ptp4l` bleibt in `LISTENING`.
+- `ip link` zeigt `UP,LOWER_UP` und `ethtool eth0` „Link detected: yes“, aber keine Zeile `Speed`. Ohne PHY kennt der Treiber weder Geschwindigkeit noch Duplex.
+- `udhcpc` läuft, bekommt aber keine Antwort. Es schreibt nur nach stderr, im Syslog steht nichts.
+
+Im fehlerfreien Fall steht dort:
+
+```
+davinci_mdio 4a101000.mdio: phy[0]: device 4a101000.mdio:00, driver SMSC LAN8710/LAN8720
+```
+
+Was bekannt ist:
+
+- Der LAN8710A liest seine Adresse beim Einschalten von Strap-Pins, die zugleich RX-Datenleitungen sind. Liegen dort die falschen Pegel an, meldet er sich nicht unter Adresse 0.
+- Das Board ist Revision C (`printenv board_rev` in U-Boot: `00C0`). Der Device Tree des Kernels (`am335x-bone-common.dtsi`) setzt den PHY über `reset-gpios = <&gpio1 8 ...>` zurück. Diese Leitung ist erst ab Revision C3 mit dem PHY verbunden und wirkt hier nicht.
+- Ein Neustart mit `reboot` behebt den Fehler nicht. Nur eine weitere Stromunterbrechung hilft.
+- Unter Linux lässt sich das EEPROM mit der Revision nicht lesen: Der Treiber `CONFIG_EEPROM_AT24` fehlt im Kernel, BusyBox hat keine `i2c`-Werkzeuge.
+
+Nächster Schritt beim nächsten Auftreten: in U-Boot `mdio list` ansehen. Antwortet der PHY unter einer anderen Adresse, kommen zwei Abhilfen in Frage: die Adresse im Device Tree anpassen oder den PHY in U-Boot per MDIO zurücksetzen.
