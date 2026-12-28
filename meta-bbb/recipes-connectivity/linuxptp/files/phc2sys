@@ -3,9 +3,17 @@
 DAEMON=/usr/sbin/phc2sys
 test -x "$DAEMON" || exit 0
 
+# CLOCK_REALTIME = PHC + 1e9 s. The grandmaster (Dante AVIO) uses the
+# ARB time scale, which starts at 0 when it boots. Without the offset
+# phc2sys would have to step CLOCK_REALTIME below CLOCK_MONOTONIC
+# after an AVIO restart, which the kernel refuses (EINVAL). The date
+# starts at 2001-09-09 01:46:40 plus the AVIO uptime.
+# -S 0.01: step instead of slewing if the offset exceeds 10 ms.
+ARGS="-s eth0 -c CLOCK_REALTIME -w -O 1000000000 -S 0.01 -u 60"
+
 case "$1" in
     start)
-        start-stop-daemon -S -b -m -p /var/run/phc2sys.pid -x "$DAEMON" -- -s eth0 -c CLOCK_REALTIME -w -u 60
+        start-stop-daemon -S -b -m -p /var/run/phc2sys.pid -x "$DAEMON" -- $ARGS
         ;;
     stop)
         start-stop-daemon -K -p /var/run/phc2sys.pid
@@ -14,7 +22,7 @@ case "$1" in
     restart)
         start-stop-daemon -K -p /var/run/phc2sys.pid
         sleep 1
-        start-stop-daemon -S -b -m -p /var/run/phc2sys.pid -x "$DAEMON" -- -s eth0 -c CLOCK_REALTIME -w -u 60
+        start-stop-daemon -S -b -m -p /var/run/phc2sys.pid -x "$DAEMON" -- $ARGS
         ;;
     *)
         echo "Usage: $0 {start|stop|restart}" >&2

@@ -1,5 +1,6 @@
 add_library(aes67-linux STATIC
     src/clock.cpp
+    src/phc.cpp
     src/udp.cpp
 )
 target_include_directories(aes67-linux PUBLIC include)

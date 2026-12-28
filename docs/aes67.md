@@ -84,11 +84,13 @@ Die Meldungen stehen in `/var/log/messages`. BusyBox-syslogd schreibt in eine Da
 
 ### phc2sys und die Zeitskala ARB
 
-Das Init-Skript startet:
+Das Init-Skript startete in Schritt 0:
 
 ```bash
 phc2sys -s eth0 -c CLOCK_REALTIME -w -u 60
 ```
+
+Seit Schritt 4 kommen `-O 1000000000 -S 0.01` dazu, und `ptp4l.conf` setzt `step_threshold 0.01`. Die Systemuhr steht damit nicht mehr auf 1970, sondern auf 2001-09-09 plus der Laufzeit des AVIO. Die Gründe stehen in Abschnitt 5 unter „Neustart des AVIO“. Dieser Abschnitt beschreibt den Stand von Schritt 0.
 
 - `-w` wartet, bis `ptp4l` `SLAVE` meldet, und holt den UTC-Versatz vom Grandmaster. Läuft `ptp4l` noch nicht, schreibt `phc2sys` jede Sekunde „Waiting for ptp4l...“ und versucht es weiter.
 - `-u 60` schreibt eine Zusammenfassung pro 60 Messungen, also eine Zeile pro Minute.
@@ -234,7 +236,7 @@ Nach einem Kaltstart, ohne Anmeldung:
 ```bash
 pmc -u -b 0 'GET PORT_DATA_SET' | grep portState    # SLAVE
 pgrep -l phc2sys
-date                                                # Zeit des AVIO, 1970
+date                                                # 2001-09-09 + Laufzeit des AVIO
 ```
 
 In einem Fall dauerte es nach dem Einschalten etwa eine Minute, bis das Board eine IPv4-Adresse hatte und per `ssh` erreichbar war. Die Ursache ist nicht untersucht.
@@ -554,3 +556,145 @@ Stolperstellen:
 - BusyBox-`top` zeigt beim ersten Durchlauf überall 0 % CPU. `top -bn2 -d 5` oder `time` verwenden.
 - BusyBox hat kein `timeout`. `rtp-rx -d` begrenzt die Laufzeit selbst.
 - Wer `rtp-rx` per ssh im Hintergrund startet, sollte für jeden Lauf eine eigene Logdatei nehmen. Sonst überschreibt der zweite Lauf das Log des ersten, und der erste läuft unbemerkt weiter.
+
+## 5. Zeitbezug
+
+Mit `a=mediaclk:direct=<offset>` steht jeder RTP-Zeitstempel für einen absoluten Zeitpunkt der PTP-Uhr: Zeitstempel = (PTP-Zeit in Samples + Offset) mod 2³². `rtp-rx` rechnet das zurück und misst das Paketalter, also die Zeit zwischen dem ersten Sample eines Pakets und der Ankunft des Pakets am Board.
+
+### Rechnung im Kern
+
+`core/include/aes67/rtp_time.hpp`:
+
+- `rtp_timestamp(t, rate, offset)`: PTP-Zeit → Zeitstempel.
+- `rtp_age_ns(now, ts, rate, offset)`: `now` minus PTP-Zeit des Samples `ts`. Von allen Zeitpunkten mit diesem Zeitstempel (er wiederholt sich alle 2³² Samples, bei 48 kHz alle 24,9 h) gilt der nächste an `now`. Der Abstand in Samples wird dazu als vorzeichenbehaftete 32-Bit-Zahl genommen. Gültig für ±12 h.
+- `rtp_to_ptp(ts, near, rate, offset)`: die Umkehrung, PTP-Zeit des Samples nahe `near`.
+
+Die Tests prüfen feste Zahlen, Zeitpunkte zwischen zwei Samples, den Überlauf bei 2³² und den Offset.
+
+### PHC direkt lesen
+
+`platform/linux/include/aes67/linux/phc.hpp` öffnet `/dev/ptp0` und benutzt den Dateideskriptor als Uhr (`FD_TO_CLOCKID`, wie in `testptp.c`). `clock-info` vergleicht damit `CLOCK_REALTIME` und PHC auf zwei Wegen:
+
+```
+root@beaglebone-yocto:~# /data/clock-info -n 3
+CLOCK_REALTIME          29027.867600793 s
+CLOCK_TAI               29027.867852615 s
+CLOCK_MONOTONIC         27214.726000054 s
+PHC                     29027.868072767 s
+RTP timestamp at 48 kHz (offset 0): 1393337670
+REALTIME - PHC   clock_gettime   2073 ns (delay  7375 ns)   ioctl      9 ns (delay   583 ns)
+REALTIME - PHC   clock_gettime   2184 ns (delay  7833 ns)   ioctl     23 ns (delay   583 ns)
+REALTIME - PHC   clock_gettime   2063 ns (delay  7333 ns)   ioctl      7 ns (delay   625 ns)
+```
+
+- `clock_gettime`: `CLOCK_REALTIME`, PHC, `CLOCK_REALTIME` nacheinander lesen, die PHC in der Mitte annehmen. Das Auslesen dauert 7,3 µs, und der Zugriff auf die Hardware liegt nicht in der Mitte. Es bleibt ein scheinbarer Versatz von 2 µs.
+- `ioctl(PTP_SYS_OFFSET_EXTENDED)`: Der Treiber liest die Systemuhr direkt vor und nach dem Zugriff auf die CPTS. Fenster 583 ns, Versatz −35 bis +23 ns. Das passt zu `phc_ctl eth0 cmp` (21 ns) und `delay` 600 ns bei `phc2sys` aus Abschnitt 1, denn `phc2sys` nutzt dasselbe ioctl.
+
+`CLOCK_REALTIME` folgt der PHC also auf einige 10 ns. Für das Paketalter in Millisekunden reicht `CLOCK_REALTIME`.
+
+### Hardware-Zeitstempel für RTP?
+
+```
+root@beaglebone-yocto:~# ethtool -T eth0
+...
+Hardware Receive Filter Modes:
+	none
+	ptpv2-event
+```
+
+Die CPTS stempelt beim Empfang nur PTPv2-Event-Nachrichten (Sync, Delay_Req), kein RTP. `rtp-rx` nimmt deshalb Software-Zeitstempel (`SO_TIMESTAMPNS`). Die setzt der Kernel beim Empfang im Netzwerkstapel, nach Interrupt und NAPI, gegen `CLOCK_REALTIME`.
+
+### Paketalter
+
+```
+root@beaglebone-yocto:~# /data/rtp-rx -d 15 -o ""
+...
+[   1 s] pkts 982 lost 0 dup 0 late 0 ts-jump 0 drops 0 jitter 0.009 ms age 1.101/1.107/1.181 ms peak -3.9 -3.9 dBFS
+...
+packet age min/mean/max 1.100/1.107/1.210 ms
+```
+
+`age` zeigt Minimum, Mittelwert und Maximum pro Sekunde. 1,107 ms setzen sich zusammen aus:
+
+- 1 ms Paketdauer: Der AVIO kann das Paket erst senden, wenn das letzte der 48 Samples da ist.
+- etwa 0,1 ms für Senden im AVIO, Switch, Empfang und Kernel bis zum Zeitstempel.
+
+Über 10 Minuten mit Last, Mittelwert pro 20 s:
+
+| Phase | min | Mittel | max | Jitter |
+| --- | --- | --- | --- | --- |
+| ohne Last | 1,079 ms | 1,108 ms | 1,34 ms | 0,016 ms |
+| 2 × `yes > /dev/null` | 1,070 ms | 1,108 ms | 1,36 ms | 0,016 ms |
+| `scp` in Schleife (30 MB) | 0,914 ms | 1,16–1,20 ms | 11,1 ms | 0,15 ms |
+
+Erste und letzte Sekunde: 1,108 ms und 1,103 ms. Das Paketalter bleibt positiv und läuft nicht weg, Board und AVIO hängen am selben Takt. Keine Verluste in 599 980 Paketen.
+
+Unter CPU-Last ändert sich nichts. Unter `scp` sinkt das Minimum unter 1 ms. Das ist physikalisch unmöglich und zeigt: Nicht das Paket war schneller, sondern die Uhr des Boards ging nach. Die Logs von `ptp4l` und `phc2sys` aus derselben Zeit:
+
+```
+ptp4l:   rms 95544 max 292115 freq +43119 +/- 111680 delay 14543 +/- 14575
+phc2sys: CLOCK_REALTIME rms 53847 max 139412 freq +45149 +/- 47847 delay 607 +/- 21
+```
+
+Ohne Last sind es bei `ptp4l` rms 37 ns und `delay` 7,1 µs. Unter `scp` schwankt die gemessene Laufzeit zum Grandmaster um ±15 µs, und der Versatz zum Master springt bis 0,29 ms. Die Ursache: Der Datenstrom von `scp` füllt die Warteschlange des Switch-Ports zum Board (100 Mbit/s), und Sync und Delay_Resp warten darin. Die Hardware-Zeitstempel sind genau, aber die Pakete kommen unterschiedlich spät. Eine Minute nach dem Ende der Last ist `phc2sys` wieder bei rms 24 ns.
+
+Folgen:
+
+- Das Paketalter ist nur so genau wie die PTP-Synchronisation. Wer es misst, misst auch `ptp4l`.
+- Für Senden (Schritt 5) und Abspielen (Schritt 6) unter Last braucht PTP Vorrang im Switch. AES67 sieht dafür DSCP 46 (EF) für PTP und 34 (AF41) für RTP vor, und die Pakete tragen diese Werte auch (Abschnitt 2). Der SG250 muss DSCP aber auch beachten (QoS auf „trust DSCP“ und strikte Priorität für EF).
+- Einzelne Pakete mit 11 ms Alter: Bei `scp` kommt der Prozess manchmal spät dran. Für die Wiedergabe braucht es einen Puffer, der solche Ausreißer abfängt.
+- BusyBox hat kein `chrt`. Echtzeitpriorität für `ptp4l`, `phc2sys` und die Wiedergabe ist ein Kandidat für Schritt 6.
+
+### Neustart des AVIO
+
+Der AVIO hängt per USB am PC. Trennt man ihn kurz, beginnt seine ARB-Zeit wieder bei 0. Die RTP-Zeitstempel springen mit, und der Strom bekommt eine neue SSRC. Drei Versuche waren nötig, bis das Board dem folgte.
+
+**1. Versuch, Einstellungen aus Schritt 0:** ptp4l erkennt den neuen Master, stellt die PHC aber nicht per Step um:
+
+```
+ptp4l: rms 44027089433744 max 44027119947991 freq +1000000 +/-   0 delay 74008 +/- 15358
+```
+
+`step_threshold` steht in linuxptp standardmäßig auf 0.0. Dann wird nur beim Start per Step gestellt, danach immer über die Frequenz nachgezogen. Die CPTS schafft höchstens 1000 ppm (`freq +1000000`), für 44 027 s wären das rund 1,4 Jahre. Abhilfe: `step_threshold 0.01` in `ptp4l.conf` und `-S 0.01` für phc2sys. Ab 10 ms Versatz wird gestellt statt gezogen. Unter `scp` lag der größte Versatz bei 0,29 ms, das reicht als Abstand.
+
+**2. Versuch, mit Step-Schwelle:** ptp4l stellt die PHC jetzt sofort um und ist nach einer Minute wieder bei rms 39 ns. phc2sys scheitert:
+
+```
+phc2sys: failed to step clock: Invalid argument
+```
+
+Die Systemuhr sollte von 1077 s auf 155 s zurück, das Board lief aber schon 728 s (`CLOCK_MONOTONIC`). Der Kernel lehnt jeden Step ab, nach dem `CLOCK_REALTIME` kleiner wäre als `CLOCK_MONOTONIC` (`timekeeping_inject_offset()` in `kernel/time/timekeeping.c`). Mit ARB passiert das immer, wenn der AVIO kürzer läuft als das Board. phc2sys versucht es alle 2 s erneut und füllt das Syslog.
+
+**3. Versuch, phc2sys mit festem Versatz:**
+
+```bash
+phc2sys -s eth0 -c CLOCK_REALTIME -w -O 1000000000 -S 0.01 -u 60
+```
+
+`-O N` regelt auf `CLOCK_REALTIME = PHC + N s` (`get_sync_offset()` in `phc2sys.c`). Mit N = 10⁹ liegt die Systemuhr immer weit über `CLOCK_MONOTONIC`, ein Step zurück ist erlaubt. Das Datum zeigt 2001-09-09 01:46:40 plus die Laufzeit des AVIO. Es ist so wenig echt wie 1970, aber die Systemuhr bleibt am PTP-Takt, und Programme müssen den Versatz abziehen.
+
+`rtp-rx` verlässt sich deshalb nicht auf die Systemuhr. Es misst jede Sekunde `REALTIME − PHC` per ioctl (`PTP_SYS_OFFSET_EXTENDED`) und rechnet die Empfangszeit damit auf PTP-Zeit um. Der Neustart mit diesen Einstellungen:
+
+```
+[   3 s] pkts 2299 lost 0 ... age 1.093/1.098/1.162 ms ...
+[   4 s] pkts 2299 lost 0 ... age - ...
+[  19.2 s] SAP: stream updated, now 239.69.166.161
+SSRC 0x00080af6 -> 0x0217e7ff after 24542 ms without packets, old stream: 2299 packets, 0 lost
+[  27 s] pkts 136 lost 0 ... age 7691237.540/7691237.543/7691237.604 ms ...
+REALTIME - PHC = 1000007691236.441 ms, packet age uses the PHC
+[  32 s] pkts 5136 lost 0 ... age 1.096/1.101/1.183 ms ...
+REALTIME - PHC = 1000000000000.000 ms, packet age uses the PHC
+[  33 s] pkts 6136 lost 0 ... age 1.097/12198038.117/30803124.947 ms ...
+[  34 s] pkts 7136 lost 0 ... age 1.096/1.101/1.170 ms ...
+```
+
+Ablauf:
+
+1. Der AVIO ist 24 s lang still, dann sendet er mit neuer SSRC. `rtp-rx` wechselt nach 500 ms Stille der alten SSRC auf die neue und beginnt die Statistik neu.
+2. Etwa 5 s lang ist das Paketalter 7691 s, die alte Laufzeit des AVIO. Die Zeitstempel kommen schon auf der neuen Skala, die PHC ist noch auf der alten. Diese Werte sind richtig: Das Board ist noch nicht synchron.
+3. ptp4l stellt die PHC per Step um, das Alter ist wieder 1,1 ms.
+4. phc2sys stellt die Systemuhr per Step um, diesmal ohne Fehler. In dieser einen Sekunde stimmt der gemessene Versatz nicht, weil `rtp-rx` ihn nur einmal pro Sekunde misst. Der Mittelwert dieser Sekunde ist deshalb falsch.
+
+### SAP-Socket offen lassen
+
+Ein Fehler, der erst ohne ein zweites Programm auffiel: `rtp-rx` schloss den SAP-Socket, als das SDP da war, und trat sofort danach der RTP-Gruppe bei. Dann kamen genau 2711 Pakete an, also 2,7 s, danach keines mehr. Mit dem SDP aus einer Datei, oder während ein `sap-list` die SAP-Gruppe offen hielt, lief der Strom durch. Ebenso, wenn zwischen dem Verlassen der SAP-Gruppe und dem Beitritt zur RTP-Gruppe einige 10 ms lagen. Vermutlich verarbeitet der SG250 das IGMP-Leave und den Join, die innerhalb einer Millisekunde kommen, nicht richtig. Belegt ist das ohne Mitschnitt nicht. `rtp-rx` lässt den SAP-Socket jetzt offen und meldet, wenn sein Strom gelöscht, geändert oder neu angekündigt wird.
