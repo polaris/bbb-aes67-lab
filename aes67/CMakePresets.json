@@ -18,11 +18,22 @@
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "AES67_REQUIRE_CROSS": "ON"
             }
+        },
+        {
+            "name": "bbb-debug",
+            "displayName": "BeagleBone Black, debug (Yocto SDK)",
+            "inherits": "bbb",
+            "binaryDir": "${sourceDir}/build/bbb-debug",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "CMAKE_CXX_FLAGS_DEBUG": "-O0 -g"
+            }
         }
     ],
     "buildPresets": [
         { "name": "native", "configurePreset": "native" },
-        { "name": "bbb", "configurePreset": "bbb" }
+        { "name": "bbb", "configurePreset": "bbb" },
+        { "name": "bbb-debug", "configurePreset": "bbb-debug" }
     ],
     "testPresets": [
         { "name": "native", "configurePreset": "native", "output": { "outputOnFailure": true } }

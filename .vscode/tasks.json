@@ -1,0 +1,47 @@
+{
+    // Build for the board with the SDK, copy the program to /data and
+    // start it under gdbserver. Used by "Debug on BBB" in launch.json.
+    //
+    // Each rootfs side (A/B) has its own Dropbear host key, so ssh would
+    // complain after every update. The board is a lab device on the local
+    // network, therefore host key checking is off here.
+    "version": "2.0.0",
+    "options": {
+        "env": {
+            "SDK_ENV": "${env:HOME}/sdk/bbb-6.0.4/environment-setup-cortexa8hf-neon-poky-linux-gnueabi",
+            "SSH_OPTS": "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
+        }
+    },
+    "tasks": [
+        {
+            "label": "bbb-debug: build",
+            "type": "shell",
+            "command": ". \"$SDK_ENV\" && cmake --preset bbb-debug && cmake --build --preset bbb-debug",
+            "options": { "cwd": "${workspaceFolder}/aes67" },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "bbb-debug: deploy",
+            "type": "shell",
+            "command": "scp $SSH_OPTS aes67/build/bbb-debug/apps/${config:aes67.debugApp} ${config:aes67.board}:/data/",
+            "dependsOn": "bbb-debug: build",
+            "problemMatcher": []
+        },
+        {
+            "label": "bbb-debug: gdbserver",
+            "type": "shell",
+            "command": "ssh $SSH_OPTS ${config:aes67.board} 'killall -q gdbserver; gdbserver :2345 /data/${config:aes67.debugApp}'",
+            "dependsOn": "bbb-debug: deploy",
+            "isBackground": true,
+            "problemMatcher": {
+                "owner": "gdbserver",
+                "pattern": [{ "regexp": "^__never__$", "file": 1, "location": 2, "message": 3 }],
+                "background": {
+                    "activeBegins": true,
+                    "beginsPattern": "^Process .* created",
+                    "endsPattern": "^Listening on port"
+                }
+            }
+        }
+    ]
+}

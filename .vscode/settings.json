@@ -1,0 +1,6 @@
+{
+    "cmake.sourceDirectory": "/home/jade/src/bbb-aes67-lab/aes67",
+    "aes67.board": "root@192.168.178.115",
+    "aes67.boardIp": "192.168.178.115",
+    "aes67.debugApp": "clock-info"
+}

@@ -1,0 +1,21 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug on BBB",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/aes67/build/bbb-debug/apps/${config:aes67.debugApp}",
+            "cwd": "${workspaceFolder}/aes67",
+            "MIMode": "gdb",
+            "miDebuggerPath": "${env:HOME}/sdk/bbb-6.0.4/sysroots/x86_64-pokysdk-linux/usr/bin/arm-poky-linux-gnueabi/arm-poky-linux-gnueabi-gdb",
+            "miDebuggerServerAddress": "${config:aes67.boardIp}:2345",
+            "setupCommands": [
+                { "text": "set sysroot ${env:HOME}/sdk/bbb-6.0.4/sysroots/cortexa8hf-neon-poky-linux-gnueabi" },
+                { "text": "-enable-pretty-printing", "ignoreFailures": true }
+            ],
+            "stopAtEntry": false,
+            "preLaunchTask": "bbb-debug: gdbserver"
+        }
+    ]
+}

@@ -203,6 +203,30 @@ build/bbb/apps/clock-info:    ELF 32-bit LSB pie executable, ARM, EABI5 ... inte
 
 `scp` braucht etwa 0,3 s. `/data` überlebt den Wechsel zwischen A und B.
 
+### Debuggen mit gdbserver
+
+`gdbserver` kommt über `tools-debug` ins Image, `arm-poky-linux-gnueabi-gdb` liegt im SDK. Das SDK setzt `CXXFLAGS=-O2 -g`, und CMake hängt bei `Debug` nur `-g` an. Das Preset `bbb-debug` setzt deshalb `CMAKE_CXX_FLAGS_DEBUG` auf `-O0 -g`. Bei GCC gewinnt die letzte Angabe.
+
+Auf dem Board:
+
+```bash
+gdbserver :2345 /data/clock-info
+```
+
+Auf dem PC:
+
+```bash
+. ~/sdk/bbb-6.0.4/environment-setup-cortexa8hf-neon-poky-linux-gnueabi
+cmake --preset bbb-debug && cmake --build --preset bbb-debug
+$GDB -q build/bbb-debug/apps/clock-info \
+    -ex "set sysroot $SDKTARGETSYSROOT" \
+    -ex "target remote <Board-IP>:2345"
+```
+
+`set sysroot` sagt `gdb`, wo die Bibliotheken des Boards liegen, sonst findet es die Symbole von `ld-linux` und `libc` nicht. Die Warnung „could not convert … to UTF-32“ kommt vom `gdb` aus dem SDK und stört nicht.
+
+In VS Code (Erweiterung C/C++) macht F5 mit „Debug on BBB“ alles in einem Zug: bauen, nach `/data` kopieren, `gdbserver` per `ssh` starten, verbinden. Board und Programm stehen in `.vscode/settings.json` (`aes67.board`, `aes67.boardIp`, `aes67.debugApp`). Die Tasks schalten die Prüfung des Host-Schlüssels ab, weil jede Seite (A und B) einen eigenen Dropbear-Schlüssel hat.
+
 ### Prüfen
 
 Nach einem Kaltstart, ohne Anmeldung:
