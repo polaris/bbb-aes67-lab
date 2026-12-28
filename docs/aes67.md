@@ -384,3 +384,88 @@ Grobe Probe für `a=mediaclk:direct=0` über beide Mitschnitte:
 | PTP-Zeit | Follow_Up: 4359,234 s | Zeitstempel 227443202 / 48000 = 4738,400 s | 379,166 s |
 
 Die Differenzen stimmen auf 15 ms überein. Die Uhr des PCs folgt nicht PTP. Die genaue Prüfung kommt in Schritt 4 auf dem Board. Die PTP-Zeit von 4359 s zeigt auch: Der AVIO lief beim Mitschnitt seit etwa 1 h 13 min.
+
+## 3. SAP und SDP
+
+Das erste eigene Programm `sap-list` lauscht auf SAP, zerlegt das SDP und listet die angekündigten Ströme. Zerlegen und Verwalten liegen im Kern, das Empfangen in der Plattformschicht.
+
+### Aufbau
+
+| Datei | Inhalt |
+| --- | --- |
+| `core/include/aes67/sap.hpp` | SAP-Kopf (RFC 2974): Version, Ankündigung oder Löschung, Message ID Hash, Quelladresse, optionaler Payload-Typ |
+| `core/include/aes67/sdp.hpp` | SDP-Struktur: `o=`, `s=`, `i=`, `c=`, erstes `m=audio`, `rtpmap`, `ptime`, `ts-refclk`, `mediaclk` |
+| `core/include/aes67/sap_directory.hpp` | Liste der Ströme mit Ablauf, die Zeit kommt vom Aufrufer |
+| `platform/linux/include/aes67/linux/udp.hpp` | `MulticastReceiver`: Socket, `SO_REUSEADDR`, Bind an die Gruppe, `IP_ADD_MEMBERSHIP` |
+| `apps/sap-list/main.cpp` | Programm: empfangen, zerlegen, Änderungen ausgeben |
+
+Regeln, die der Parser umsetzt:
+
+- Die SAP-Gruppe ist `239.255.255.255`, Port 9875. Das ist die Gruppe für den administrativen Bereich `239.255.0.0/16` aus RFC 2974.
+- Der Payload-Typ im SAP-Kopf ist optional. Fehlt er, beginnt die Nutzlast direkt mit `v=0`. Verschlüsselte und komprimierte Pakete werden abgewiesen.
+- `c=`, `ts-refclk` und `mediaclk` dürfen auf Sitzungs- und auf Medienebene stehen. Die Medienebene gewinnt.
+- Unbekannte Zeilen und Attribute werden ignoriert. Pflicht sind `v=0`, `o=`, `s=`, `c=`, `m=audio` und ein `rtpmap` zum Payload-Typ.
+- `ptime` wird in Mikrosekunden gespeichert, damit auch `0.125` passt.
+- Ein Strom ist eindeutig durch Quelladresse und Message ID Hash. Bei Hash 0 entscheidet die `o=`-Zeile (Benutzer, Sitzungs-ID, Adresse). Neuer Hash mit derselben `o=`-Sitzung bedeutet: Strom geändert.
+- Eine Löschung darf statt des ganzen SDP nur die `o=`-Zeile tragen.
+- Ablauf: Ohne Ankündigung wird ein Strom nach dem Zehnfachen des Ankündigungsabstands entfernt, mindestens aber nach einer Stunde (RFC 2974, Abschnitt 4). `-t` setzt das Minimum herab.
+- Die Zeit kommt aus `CLOCK_MONOTONIC`. `CLOCK_REALTIME` springt, wenn phc2sys die Uhr stellt.
+
+### Bauen und testen
+
+```
+cd aes67
+cmake --preset native && cmake --build --preset native && ctest --preset native
+```
+
+Die Tests prüfen das SDP des AVIO aus Schritt 1, die beiden SAP-Pakete aus `ptp-sap.pcapng`, fehlende und fehlerhafte Felder, alle abgeschnittenen Anfänge des SDP und den Lebenslauf eines Stroms (neu, aufgefrischt, geändert, gelöscht, abgelaufen). Den Mitschnitt liest der Test-Helfer `tests/pcapng.hpp`. Stolperstelle: Wireshark speichert Zeitstempel in Nanosekunden (`if_tsresol` 9), nicht in Mikrosekunden.
+
+Einmal mit Sanitizern prüfen, weil `std::string_view` leicht ins Leere zeigt:
+
+```
+cmake -S . -B /tmp/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+    -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
+cmake --build /tmp/asan && ctest --test-dir /tmp/asan
+```
+
+Für das Board:
+
+```
+. ~/sdk/bbb-6.0.4/environment-setup-cortexa8hf-neon-poky-linux-gnueabi
+cmake --preset bbb && cmake --build --preset bbb
+scp build/bbb/apps/sap-list root@192.168.178.115:/data/
+```
+
+### Auf dem Board
+
+```
+root@beaglebone-yocto:~# /data/sap-list -v
+listening on 239.255.255.255:9875 (eth0), timeout max(10 x interval, 3600 s)
+[     1.7 s] new       192.168.178.111 #7bc2 "AVIOUSB-502785Test : 2"
+             239.69.18.158:5004 ttl 32, L24/48000/2, ptime 1 ms, PT 97
+             ptp IEEE1588-2008 gm 00-1D-C1-FF-FE-50-27-85 domain 0, mediaclk direct=0
+...
+[    31.7 s] refreshed 192.168.178.111 #7bc2 after 30.0 s
+```
+
+`-v` zeigt zusätzlich das SDP, Auffrischungen und abgewiesene Pakete.
+
+Strom im Dante Controller gelöscht und neu angelegt:
+
+```
+root@beaglebone-yocto:~# /data/sap-list -t 60
+[    11.2 s] new       192.168.178.111 #7bc2 "AVIOUSB-502785Test : 2"
+             239.69.18.158:5004 ttl 32, L24/48000/2, ptime 1 ms, PT 97
+             ...
+[    52.4 s] deleted   192.168.178.111 #7bc2 "AVIOUSB-502785Test : 2"
+             0 session(s)
+[    63.6 s] new       192.168.178.111 #ab8f "AVIOUSB-502785Test : 2"
+             239.69.166.161:5004 ttl 32, L24/48000/2, ptime 1 ms, PT 97
+             ...
+```
+
+Beobachtungen:
+
+- Dante kündigt alle 30 s an. RFC 2974 verlangt mindestens 300 s. Mit dem Standard-Timeout würde ein Strom ohne Löschung erst nach einer Stunde verschwinden.
+- Beim Löschen schickt Dante sofort eine SAP-Löschung. Der Strom verschwindet ohne Wartezeit.
+- Ein neu angelegter Strom hat einen neuen Hash und eine neue Multicast-Adresse, obwohl der Name gleich bleibt. Ein Empfänger muss Gruppe und Port deshalb aus dem aktuellen SDP nehmen, nicht fest einstellen. Die Datei `tests/data/avio-flow2.sdp` beschreibt den alten Strom und bleibt als Testdatei.

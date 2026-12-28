@@ -1,25 +1,7 @@
-// Minimal test without a framework: each CHECK prints the failing
-// line, main returns non-zero if any check failed.
-
-#include <cstdio>
-
 #include "aes67/rtp_time.hpp"
+#include "check.hpp"
 
 namespace {
-
-int failures = 0;
-
-#define CHECK_EQ(actual, expected)                                          \
-    do {                                                                    \
-        const auto a_ = (actual);                                           \
-        const auto e_ = (expected);                                         \
-        if (a_ != e_) {                                                     \
-            std::printf("%s:%d: %s == %llu, expected %llu\n", __FILE__,      \
-                        __LINE__, #actual, static_cast<unsigned long long>(a_), \
-                        static_cast<unsigned long long>(e_));               \
-            ++failures;                                                     \
-        }                                                                   \
-    } while (0)
 
 using aes67::PtpTime;
 using aes67::rtp_timestamp;
@@ -77,7 +59,5 @@ int main()
     test_offset();
     test_large_ptp_time();
 
-    if (failures == 0)
-        std::printf("all tests passed\n");
-    return failures == 0 ? 0 : 1;
+    return test::result();
 }
