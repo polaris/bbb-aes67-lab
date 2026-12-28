@@ -469,3 +469,88 @@ Beobachtungen:
 - Dante kündigt alle 30 s an. RFC 2974 verlangt mindestens 300 s. Mit dem Standard-Timeout würde ein Strom ohne Löschung erst nach einer Stunde verschwinden.
 - Beim Löschen schickt Dante sofort eine SAP-Löschung. Der Strom verschwindet ohne Wartezeit.
 - Ein neu angelegter Strom hat einen neuen Hash und eine neue Multicast-Adresse, obwohl der Name gleich bleibt. Ein Empfänger muss Gruppe und Port deshalb aus dem aktuellen SDP nehmen, nicht fest einstellen. Die Datei `tests/data/avio-flow2.sdp` beschreibt den alten Strom und bleibt als Testdatei.
+
+## 4. RTP empfangen
+
+`rtp-rx` holt sich das SDP per SAP (oder aus einer Datei), tritt der Multicast-Gruppe bei, wandelt L24 um, schreibt eine WAV-Datei und zeigt jede Sekunde Verluste, Jitter und Pegel.
+
+### Aufbau
+
+| Datei | Inhalt |
+| --- | --- |
+| `core/include/aes67/rtp.hpp` | RTP-Kopf (RFC 3550, 5.1) als Sicht auf den Empfangspuffer. CSRC und Erweiterung werden übersprungen, Padding wird abgezogen |
+| `core/include/aes67/l24.hpp` | L24 (big endian, verschachtelt) nach `int32_t`, und `int32_t` nach 24 Bit little endian für WAV |
+| `core/include/aes67/rtp_stats.hpp` | Sequenznummern nach RFC 3550, A.1, Jitter nach A.8, Prüfung der Zeitstempel |
+| `core/include/aes67/wav.hpp` | WAV-Kopf mit 44 Byte (RIFF, `fmt `, `data`) |
+| `platform/linux/include/aes67/linux/udp.hpp` | Empfang mit `recvmsg`: Empfangszeit (`SO_TIMESTAMPNS`) und Zähler verworfener Pakete (`SO_RXQ_OVFL`) |
+| `apps/rtp-rx/main.cpp` | Programm |
+
+Regeln in `RtpStats`:
+
+- Vorwärtssprung um weniger als 3000: Die fehlenden Pakete zählen als verloren. Kleinere Nummer als zuvor heißt Überlauf bei 65535.
+- Rückwärts um weniger als 64: Ein 64-Bit-Verlauf entscheidet, ob das Paket verspätet ist (füllt eine Lücke) oder doppelt.
+- Weiter weg: ungültig. Kommen zwei solche Pakete hintereinander, hat der Sender neu angefangen, und die Zählung beginnt dort neu (Resync).
+- Verloren = erwartet − eindeutig empfangen, nie negativ.
+- Der Zeitstempel muss um die Samples der Pakete dazwischen steigen, sonst zählt `ts-jump`.
+- Jitter: Die Empfangszeit wird in Zeitstempel-Einheiten umgerechnet, `D` ist die Änderung der Laufzeit zwischen zwei Paketen, `J += (|D| − J) / 16`. Gerechnet wird in Festkomma wie im RFC.
+
+In der WAV-Datei werden verlorene Pakete zu Stille, damit die Länge stimmt. Verspätete Pakete werden verworfen.
+
+### Bedienung
+
+```
+/data/rtp-rx [-i eth0] [-n name | -f file.sdp] [-d seconds] [-o file.wav] [-b rcvbuf]
+```
+
+Ohne `-n` nimmt `rtp-rx` den ersten Strom, den SAP ankündigt. Das dauert bis zu 30 s, so lange ist der Abstand der Ankündigungen von Dante. `-d 0` läuft bis Ctrl-C, die WAV-Datei wird auch dann richtig abgeschlossen.
+
+Damit Pakete nicht nur Nullen enthalten: Unter Windows den AVIO als Wiedergabegerät wählen und etwas abspielen.
+
+### Auf dem Board
+
+```
+root@beaglebone-yocto:~# /data/rtp-rx -d 10
+waiting for SAP announcement ...
+stream "AVIOUSB-502785Test : 2": 239.69.166.161:5004, L24/48000/2, PT 97
+receiving on eth0, SO_RCVBUF 180224 bytes
+[   1 s] pkts 973 lost 0 dup 0 late 0 ts-jump 0 jitter 0.009 ms drops 0 peak -5.0 -5.0 dBFS
+...
+[  10 s] pkts 9973 lost 0 dup 0 late 0 ts-jump 0 jitter 0.009 ms drops 0 peak -4.5 -4.5 dBFS
+done: 9973 packets, 0 lost, 0 duplicate, 0 late, 0 invalid, 0 resync, 0 wrong stream, 0 bad, socket drops 0
+/tmp/rtp-rx.wav: 2872224 bytes of audio = 9.973 s
+```
+
+Die Datei zum PC holen und anhören:
+
+```
+scp root@192.168.178.115:/tmp/rtp-rx.wav .
+```
+
+Gemessen:
+
+| | ohne Last | 10 × `scp` mit 30 MB parallel |
+| --- | --- | --- |
+| Verluste, Socket-Drops | 0, 0 | 0, 0 |
+| Jitter | 0,009 ms | bis 0,14 ms |
+| CPU-Zeit `rtp-rx` (60 s) | 3,8 s (6 %) | 7,0 s (12 %), vor allem `sys` |
+| CPU gesamt | etwa 3 % | etwa 99 % (dropbear verschlüsselt) |
+
+Über 5 Minuten (`-d 300`): 299 978 Pakete, 0 verloren, 0 Socket-Drops, `RcvbufErrors` 0, WAV-Datei 299,978 s lang.
+
+Die WAV-Datei hat 2 Kanäle, 24 Bit, 48 kHz und keine Aussetzer. Links und rechts sind gleich, weil Windows ein Monosignal auf beide Kanäle gibt.
+
+Wo Pakete verloren gehen können und woran man es sieht:
+
+| Ort | Zähler |
+| --- | --- |
+| Socket-Puffer voll | `drops` in `rtp-rx` (`SO_RXQ_OVFL`), `RcvbufErrors` in `/proc/net/snmp` |
+| Netzwerkkarte, Treiber | `ip -s link show eth0` (dropped, overrun), `ethtool -S eth0` |
+| Switch, Kabel | Lücke in den Sequenznummern, ohne dass einer der Zähler oben steigt |
+
+Stolperstellen:
+
+- `SO_RXQ_OVFL` liefert den Zähler nur, wenn er nicht 0 ist. Das `RxInfo` muss deshalb über alle Aufrufe erhalten bleiben.
+- Der Zeitstempel eines RTP-Pakets muss kein Vielfaches von 48 sein. Die Paketgrenzen liegen nicht auf ganzen Millisekunden der PTP-Zeit, das erste Paket im Mitschnitt hat den Zeitstempel 227443202 (Rest 2).
+- BusyBox-`top` zeigt beim ersten Durchlauf überall 0 % CPU. `top -bn2 -d 5` oder `time` verwenden.
+- BusyBox hat kein `timeout`. `rtp-rx -d` begrenzt die Laufzeit selbst.
+- Wer `rtp-rx` per ssh im Hintergrund startet, sollte für jeden Lauf eine eigene Logdatei nehmen. Sonst überschreibt der zweite Lauf das Log des ersten, und der erste läuft unbemerkt weiter.

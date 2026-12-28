@@ -133,8 +133,9 @@ int main(int argc, char** argv)
     uint8_t buf[2048]; // SAP packets should stay below 1 kB (RFC 2974)
 
     for (;;) {
-        uint32_t src = 0;
-        const ssize_t n = rx.receive(buf, sizeof buf, 1000, src);
+        linux_platform::RxInfo info;
+        const ssize_t n = rx.receive(buf, sizeof buf, 1000, info);
+        const uint32_t src = info.src_ipv4;
         const uint64_t now = linux_platform::monotonic_ms();
         const double t = static_cast<double>(now - start) / 1000.0;
 

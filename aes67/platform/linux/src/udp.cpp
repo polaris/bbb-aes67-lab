@@ -29,7 +29,7 @@ MulticastReceiver::~MulticastReceiver()
 }
 
 bool MulticastReceiver::open(const char* group, uint16_t port, const char* ifname,
-                             std::string& error)
+                             std::string& error, int rcvbuf)
 {
     in_addr group_addr{};
     if (inet_pton(AF_INET, group, &group_addr) != 1) {
@@ -48,6 +48,17 @@ bool MulticastReceiver::open(const char* group, uint16_t port, const char* ifnam
     const int one = 1;
     if (setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) != 0)
         return fail(error, "SO_REUSEADDR");
+
+    if (rcvbuf > 0 &&
+        setsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof rcvbuf) != 0)
+        return fail(error, "SO_RCVBUF");
+
+    // Receive time of each datagram (software timestamp of the
+    // kernel, CLOCK_REALTIME) and the number of dropped datagrams.
+    if (setsockopt(fd_, SOL_SOCKET, SO_TIMESTAMPNS, &one, sizeof one) != 0)
+        return fail(error, "SO_TIMESTAMPNS");
+    if (setsockopt(fd_, SOL_SOCKET, SO_RXQ_OVFL, &one, sizeof one) != 0)
+        return fail(error, "SO_RXQ_OVFL");
 
     // Binding to the group address (not INADDR_ANY) means the socket
     // only gets datagrams for this group, not for other groups on the
@@ -69,7 +80,7 @@ bool MulticastReceiver::open(const char* group, uint16_t port, const char* ifnam
 }
 
 ssize_t MulticastReceiver::receive(uint8_t* buf, std::size_t len, int timeout_ms,
-                                   uint32_t& src_ipv4)
+                                   RxInfo& info)
 {
     pollfd pfd{fd_, POLLIN, 0};
     const int n = poll(&pfd, 1, timeout_ms);
@@ -77,13 +88,44 @@ ssize_t MulticastReceiver::receive(uint8_t* buf, std::size_t len, int timeout_ms
         return (n == 0 || errno == EINTR) ? 0 : -1;
 
     sockaddr_in src{};
-    socklen_t src_len = sizeof src;
-    const ssize_t r =
-        recvfrom(fd_, buf, len, 0, reinterpret_cast<sockaddr*>(&src), &src_len);
+    iovec iov{buf, len};
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(timespec)) + CMSG_SPACE(sizeof(uint32_t))];
+    msghdr msg{};
+    msg.msg_name = &src;
+    msg.msg_namelen = sizeof src;
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control;
+    msg.msg_controllen = sizeof control;
+
+    const ssize_t r = recvmsg(fd_, &msg, 0);
     if (r < 0)
         return errno == EINTR ? 0 : -1;
-    src_ipv4 = ntohl(src.sin_addr.s_addr);
+
+    info.src_ipv4 = ntohl(src.sin_addr.s_addr);
+    info.has_time = false;
+    for (cmsghdr* c = CMSG_FIRSTHDR(&msg); c != nullptr; c = CMSG_NXTHDR(&msg, c)) {
+        if (c->cmsg_level != SOL_SOCKET)
+            continue;
+        if (c->cmsg_type == SCM_TIMESTAMPNS) {
+            timespec ts;
+            std::memcpy(&ts, CMSG_DATA(c), sizeof ts);
+            info.time.seconds = static_cast<uint64_t>(ts.tv_sec);
+            info.time.nanoseconds = static_cast<uint32_t>(ts.tv_nsec);
+            info.has_time = true;
+        } else if (c->cmsg_type == SO_RXQ_OVFL) {
+            std::memcpy(&info.drops, CMSG_DATA(c), sizeof info.drops);
+        }
+    }
     return r;
+}
+
+int MulticastReceiver::rcvbuf() const
+{
+    int v = 0;
+    socklen_t l = sizeof v;
+    getsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &v, &l);
+    return v;
 }
 
 } // namespace aes67::linux_platform
