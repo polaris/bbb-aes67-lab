@@ -268,3 +268,119 @@ Was bekannt ist:
 - Unter Linux lässt sich das EEPROM mit der Revision nicht lesen: Der Treiber `CONFIG_EEPROM_AT24` fehlt im Kernel, BusyBox hat keine `i2c`-Werkzeuge.
 
 Nächster Schritt beim nächsten Auftreten: in U-Boot `mdio list` ansehen. Antwortet der PHY unter einer anderen Adresse, kommen zwei Abhilfen in Frage: die Adresse im Device Tree anpassen oder den PHY in U-Boot per MDIO zurücksetzen.
+
+## 2. Verkehr analysieren
+
+Der AVIO sendet einen AES67-Strom, mitgeschnitten mit Wireshark unter Windows. Die Mitschnitte liegen unter `aes67/tests/data/` und sind die Testdaten für die eigenen Parser:
+
+| Datei | Inhalt |
+| --- | --- |
+| `ptp-sap.pcapng` | PTP und SAP, 72 s, Mitschnittfilter `udp port 319 or udp port 320 or udp port 9875` |
+| `rtp-flow2-2s.pcapng` | RTP, die ersten 2000 Pakete (2 s) eines Mitschnitts von 70 s, Filter `dst host 239.69.18.158` |
+| `avio-flow2.sdp` | das SDP aus der SAP-Ankündigung, unverändert mit CRLF |
+
+Mitschnittfilter (BPF, Startseite von Wireshark) und Anzeigefilter (grüne Zeile) haben verschiedene Syntax: `udp port 319` gegen `udp.port == 319`.
+
+Port Mirroring am SG250 war nicht nötig. IGMP Snooping ist aus, der Switch flutet allen Multicast an alle Ports. PTP (auch Delay_Req und Delay_Resp), SAP und RTP kommen damit am Port des PCs an. Mirroring braucht es erst für Unicast zwischen anderen Geräten.
+
+### Strom im Dante Controller
+
+Geräteansicht des AVIO-USB (Firmware 4.2.4.1, 192.168.178.111, 100 Mbit/s):
+
+| Reiter | Einstellung |
+| --- | --- |
+| RTP-Konfiguration | RTP-Modus AES67, Multicast-Präfix 239.69.x.x |
+| Senden | „RTP-Multicast-Fluss 2“: Left, Right an `239.69.18.158:5004`. Das (i) zeigt das SDP |
+| Gerätekonfiguration | 48 kHz (im AES67-Modus fest), PCM 24, Latenz 5 ms, Unicast-Verzögerungsanfragen deaktiviert |
+
+Ohne Audio vom PC über USB meldet der Status „Stummschaltung: Aktiv“. Die RTP-Pakete laufen trotzdem, mit Nullen als Inhalt.
+
+### PTP
+
+| Nachricht | Quelle | Intervall | DSCP | TTL |
+| --- | --- | --- | --- | --- |
+| Sync (v2) | AVIO | 250 ms (`logMessageInterval` −2) | 46 | 16 |
+| Follow_Up (v2) | AVIO | 250 ms | 46 | 16 |
+| Announce (v2) | AVIO | 1 s (`logMessageInterval` 0) | 46 | 16 |
+| Delay_Req (v2) | Board | etwa 1 s (zufällig verteilt) | 46 | 1 |
+| Delay_Resp (v2) | AVIO | auf jede Delay_Req | 46 | 16 |
+| Sync, Follow_Up (v1) | AVIO | 250 ms | 56 (Port 319), 46 (Port 320) | 1 |
+
+- Alles geht an `224.0.1.129`, Ereignisse an Port 319, die übrigen Nachrichten an Port 320. Domäne 0.
+- Two-step: Sync trägt das Flag `twoStepFlag` (Flags `0x0200`), der genaue Sendezeitpunkt kommt im Follow_Up nach.
+- Die Delay_Req des Boards tragen DSCP 46. Das bestätigt `dscp_event 46` aus der `ptp4l.conf`. Die TTL 1 ist der Standard von `ptp4l` (`udp_ttl`), der AVIO sendet mit 16.
+- PTPv1 ist die alte Dante-Uhr. `ptp4l` ignoriert sie.
+
+Announce des AVIO:
+
+| Feld | Wert | Bedeutung |
+| --- | --- | --- |
+| `grandmasterPriority1` / `Priority2` | 249 / 120 | |
+| `clockClass` | 248 | Standard, keine externe Referenz |
+| `clockAccuracy` | 0xFE | unbekannt |
+| `offsetScaledLogVariance` | 0xF060 | |
+| `grandmasterIdentity` | `001dc1.fffe.502785` | aus der MAC des AVIO, Port 3 |
+| `stepsRemoved` | 0 | der AVIO selbst ist der Grandmaster |
+| `timeSource` | 0xA0 | interner Oszillator |
+| Flags | `0x0000` | `ptpTimescale` 0 (ARB), `currentUtcOffsetValid` 0 |
+
+### SAP
+
+| Feld | Wert |
+| --- | --- |
+| Ziel | `239.255.255.255:9875`, DSCP 0, TTL 255 |
+| Kopf | Version 1, IPv4, Ankündigung (keine Löschung), ohne Verschlüsselung und Kompression, ohne Authentisierung |
+| Hash | `0x7bc2`, Ursprung 192.168.178.111 |
+| Payload-Typ | `application/sdp` |
+| Abstand | 30,0 s |
+
+Das SDP (301 Byte, Zeilenende CRLF) ist dasselbe wie im Dante Controller:
+
+```
+v=0
+o=- 852826 853754 IN IP4 192.168.178.111
+s=AVIOUSB-502785Test : 2
+i=2 channels: Left, Right
+c=IN IP4 239.69.18.158/32
+t=0 0
+a=keywds:Dante
+a=recvonly
+m=audio 5004 RTP/AVP 97
+a=rtpmap:97 L24/48000/2
+a=ptime:1
+a=ts-refclk:ptp=IEEE1588-2008:00-1D-C1-FF-FE-50-27-85:0
+a=mediaclk:direct=0
+```
+
+- `c=` mit `/32`: Das ist die TTL, keine Netzmaske. Sie passt zur TTL der RTP-Pakete.
+- `a=rtpmap:97 L24/48000/2`: dynamischer Payload-Typ 97, 24 Bit, 48 kHz, 2 Kanäle.
+- `a=ts-refclk`: PTPv2 mit genau diesem Grandmaster, Domäne 0.
+- `a=mediaclk:direct=0`: RTP-Zeitstempel = Samples seit der PTP-Epoche + 0, mod 2³².
+- `a=recvonly` ist eine Eigenheit von Dante. Für einen reinen Sender wäre `sendonly` zu erwarten. Der Parser muss beides hinnehmen.
+
+### RTP
+
+| Feld | Wert |
+| --- | --- |
+| Quelle | `192.168.178.111:61440` → `239.69.18.158:5004` |
+| DSCP / TTL | 34 (AF41) / 32, Don't Fragment gesetzt |
+| RTP-Kopf | Version 2, ohne Padding, Erweiterung und CSRC, Marker nie gesetzt |
+| Payload-Typ | 97 |
+| SSRC | `0x029e38ec`, fest |
+| Nutzlast | 288 Byte, Rahmen 342 Byte |
+| Paketrate | 1000/s |
+| Sequenznummer | +1, in 70 471 Paketen keine Lücke |
+| Zeitstempel | +48 pro Paket |
+
+Aufbau der Nutzlast: 48 Abtastzeitpunkte nacheinander, pro Zeitpunkt erst Left, dann Right, jedes Sample 3 Byte, Big Endian, Zweierkomplement. 48 × 2 × 3 = 288 Byte. Das nächste Paket trägt den Zeitstempel + 48. Mit Ethernet-, IP-, UDP- und RTP-Kopf sind es 342 Byte pro Paket (ohne Präambel und FCS), also etwa 2,7 Mbit/s.
+
+Die Zeitstempel des Mitschnitts taugen nicht zum Messen des Jitters: Windows liefert die Pakete in Gruppen, mehr als die Hälfte der Abstände liegt unter 1 ms, der größte bei 6,8 ms. Im Mittel sind es genau 1,0000 ms. Über 70 s weicht die Uhr des PCs um −2,9 ppm von der des AVIO ab. Wireshark zeigt als Jitter 0, weil es ohne SDP im selben Mitschnitt die Taktrate von Payload-Typ 97 nicht kennt.
+
+Grobe Probe für `a=mediaclk:direct=0` über beide Mitschnitte:
+
+| | PTP-Mitschnitt | RTP-Mitschnitt | Differenz |
+| --- | --- | --- | --- |
+| Uhr des PCs | 1798441524,828 s | 1798441904,009 s | 379,181 s |
+| PTP-Zeit | Follow_Up: 4359,234 s | Zeitstempel 227443202 / 48000 = 4738,400 s | 379,166 s |
+
+Die Differenzen stimmen auf 15 ms überein. Die Uhr des PCs folgt nicht PTP. Die genaue Prüfung kommt in Schritt 4 auf dem Board. Die PTP-Zeit von 4359 s zeigt auch: Der AVIO lief beim Mitschnitt seit etwa 1 h 13 min.
