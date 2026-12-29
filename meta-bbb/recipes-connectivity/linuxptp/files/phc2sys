@@ -3,6 +3,19 @@
 DAEMON=/usr/sbin/phc2sys
 test -x "$DAEMON" || exit 0
 
+# SCHED_FIFO 40: above normal tasks (scp, CPU load), below the IRQ
+# threads of a PREEMPT_RT kernel (FIFO 50) that deliver the packets.
+PRIO=40
+set_prio() {
+    command -v chrt >/dev/null || return 0
+    # start-stop-daemon -b may write the pid file after it returns.
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        [ -s /var/run/phc2sys.pid ] && break
+        sleep 0.1
+    done
+    chrt -f -p $PRIO "$(cat /var/run/phc2sys.pid)" >/dev/null
+}
+
 # CLOCK_REALTIME = PHC + 1e9 s. The grandmaster (Dante AVIO) uses the
 # ARB time scale, which starts at 0 when it boots. Without the offset
 # phc2sys would have to step CLOCK_REALTIME below CLOCK_MONOTONIC
@@ -14,6 +27,7 @@ ARGS="-s eth0 -c CLOCK_REALTIME -w -O 1000000000 -S 0.01 -u 60"
 case "$1" in
     start)
         start-stop-daemon -S -b -m -p /var/run/phc2sys.pid -x "$DAEMON" -- $ARGS
+        set_prio
         ;;
     stop)
         start-stop-daemon -K -p /var/run/phc2sys.pid
@@ -23,6 +37,7 @@ case "$1" in
         start-stop-daemon -K -p /var/run/phc2sys.pid
         sleep 1
         start-stop-daemon -S -b -m -p /var/run/phc2sys.pid -x "$DAEMON" -- $ARGS
+        set_prio
         ;;
     *)
         echo "Usage: $0 {start|stop|restart}" >&2

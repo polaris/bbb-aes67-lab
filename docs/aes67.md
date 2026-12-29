@@ -774,12 +774,23 @@ Der Sinus hängt nur von n ab: Phase = (n × f) mod 48000, ganzzahlig und damit 
 
 Die PTP-Zeit kommt wie bei `rtp-rx` von der PHC: `rtp-tx` misst jede Sekunde `REALTIME − PHC` und rechnet den Sendezeitpunkt in `CLOCK_REALTIME` um.
 
-### Warten mit timerfd statt clock_nanosleep
+### Warten und Steps der Systemuhr
 
-Der Plan sah `clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, …)` vor. Das Problem: Stellt phc2sys die Systemuhr per Step zurück, etwa nach einem Neustart des AVIO, schläft `clock_nanosleep` bis zum alten Zeitpunkt, also unter Umständen Stunden. `rtp-tx` nutzt deshalb einen `timerfd` auf `CLOCK_REALTIME` mit `TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET` (`man 2 timerfd_create`). Er wartet genauso auf einen absoluten Zeitpunkt, aber `read()` kehrt mit `ECANCELED` zurück, sobald die Uhr gestellt wird. Ein Step mit `clock_adjtime(ADJ_SETOFFSET)`, wie ihn phc2sys macht, zählt dazu (`clock_was_set()` in `kernel/time/timekeeping.c`). Dann misst `rtp-tx` den Versatz neu:
+Der Plan sah `clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, …)` vor. Das Problem: Stellt phc2sys die Systemuhr per Step zurück, etwa nach einem Neustart des AVIO, schläft `clock_nanosleep` bis zum alten Zeitpunkt, also unter Umständen Stunden.
+
+Die erste Fassung von `rtp-tx` wartete deshalb mit einem `timerfd` auf `CLOCK_REALTIME` mit `TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET` (`man 2 timerfd_create`). `read()` kehrt dann mit `ECANCELED` zurück, sobald die Uhr gestellt wird. Ein Step mit `clock_adjtime(ADJ_SETOFFSET)`, wie ihn phc2sys macht, zählt dazu (`clock_was_set()` in `kernel/time/timekeeping.c`). Unter PREEMPT_RT ist dieser Timer aber zu langsam, siehe „PREEMPT_RT“ unten.
+
+Heute trennt `rtp-tx` Warten und Erkennen:
+
+- **Warten:** `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, …)`. Der Sollzeitpunkt bleibt in `CLOCK_REALTIME` gerechnet. Vor dem Schlafen rechnet `rtp-tx` ihn in `CLOCK_MONOTONIC` um: jetzt auf MONOTONIC plus die verbleibende Zeit auf REALTIME. Die Restzeit ist kürzer als 10 ms, ein Gangunterschied der beiden Uhren spielt keine Rolle. Ein Step der Systemuhr verlängert den Schlaf so nicht.
+- **Erkennen:** Ein `timerfd` mit `TFD_TIMER_CANCEL_ON_SET`, ein Jahr in die Zukunft gestellt, wird nie fällig. Nach jedem Aufwachen liest `rtp-tx` ihn nicht-blockierend. `ECANCELED` heißt: Die Uhr wurde gestellt. Danach wird der Timer neu gestellt.
+
+Nach einem Step misst `rtp-tx` den Versatz neu:
 
 - Hat sich nur die Systemuhr bewegt und die PTP-Zeit nicht, läuft der Strom ohne Sprung weiter.
 - Ist die PTP-Zeit gesprungen (ptp4l hat die PHC gestellt), beginnt `rtp-tx` am nächsten Paketrand der neuen Zeit und meldet `resync`.
+
+Probe auf dem Board: Während `rtp-tx -r 60` läuft, stellt `date -s @$(( $(date +%s) + 5 ))` die Uhr um 5 s vor. phc2sys stellt sie etwa eine Sekunde später zurück. `rtp-tx` meldet keinen Resync, der Strom läuft durch. Ohne Erkennung hätte der alte Versatz das Ziel 5 s in die Vergangenheit gelegt, und `rtp-tx` hätte „too far behind“ gemeldet.
 
 Dazu kommt `prctl(PR_SET_TIMERSLACK, 1)`. Standardmäßig darf der Kernel einen Timer bis zu 50 µs später auslösen, um Weckvorgänge zusammenzulegen.
 
@@ -827,7 +838,7 @@ Nach dem Beenden von `rtp-tx` verschwindet der Strom sofort aus dem Dante Contro
 
 `rtp-tx` misst zwei Zeiten, jeweils relativ zum Sollzeitpunkt:
 
-- **wake:** wann das Programm nach dem Timer wieder läuft (`CLOCK_REALTIME` direkt nach `read()`)
+- **wake:** wann das Programm nach dem Schlafen wieder läuft (`CLOCK_REALTIME` direkt danach)
 - **tx:** wann der Treiber das Paket an die Hardware gibt, als Software-Zeitstempel (`SO_TIMESTAMPING` mit `SOF_TIMESTAMPING_TX_SOFTWARE`). Die CPTS stempelt beim Senden nur PTP-Nachrichten, für RTP gibt es keinen Hardware-Zeitstempel. Der Kernel liefert den Zeitstempel über die Fehler-Queue des Sockets. Mit `SOF_TIMESTAMPING_OPT_ID` sind die Pakete durchnummeriert, so lässt er sich dem Soll zuordnen.
 
 Dauerlauf ohne Last über 5,9 h, 21 392 533 Pakete, 0 Sendefehler, 0 Resyncs:
@@ -841,9 +852,9 @@ Dauerlauf ohne Last über 5,9 h, 21 392 533 Pakete, 0 Sendefehler, 0 Resyncs:
 | 1–5 ms | 0,001 % | 0,018 % |
 | über 5 ms | 78 Pakete | 82 Pakete |
 
-Der Weg von `read()` bis zum Treiber kostet also etwa 0,15 ms: UDP, IP, Queue und Treiber auf dem Cortex-A8 mit 1 GHz.
+Der Weg vom Aufwachen bis zum Treiber kostet also etwa 0,15 ms: UDP, IP, Queue und Treiber auf dem Cortex-A8 mit 1 GHz.
 
-Je 60 s unter Last, mit normaler Planung und mit `-r 50` (SCHED_FIFO). `scp` kopiert 50 MB in Schleife vom PC zum Board. Die CPU-Last sind zwei Shell-Schleifen `while :; do :; done`:
+Je 60 s unter Last, mit normaler Planung und mit `-r 50` (SCHED_FIFO), noch mit dem Standard-Kernel und der `timerfd`-Fassung. `scp` kopiert 50 MB in Schleife vom PC zum Board. Die CPU-Last sind zwei Shell-Schleifen `while :; do :; done`:
 
 | Last | `-r` | wake mittel / max | tx mittel / max | tx > 1 ms | tx > 2 ms | tx > 5 ms |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -860,4 +871,67 @@ Folgen:
 - Mit SCHED_FIFO verdrängt `rtp-tx` normale Prozesse sofort. Unter CPU-Last ist es dann sogar etwas schneller als ohne Last. Vermutlich, weil die CPU nicht in einen Schlafzustand fällt, aus dem sie erst aufwachen muss. Geprüft ist das nicht.
 - Unter `scp` bleibt mit `-r 50` ein Rest von bis zu 1,1 ms. Der Empfang läuft in Softirqs. Die laufen vor jedem Thread, auch vor einem SCHED_FIFO-Thread, solange sie nicht an `ksoftirqd` abgegeben werden. Dazu kommt die volle Leitung zum Board, Abschnitt 5.
 - Auch ohne Last gibt es einzelne Pakete mit 10 ms Verspätung. Mit `-r 50` verschwinden sie. Ein normaler Prozess oder Kernel-Thread hat die CPU so lange belegt, welcher es war, ist nicht untersucht.
-- Ein Kernel mit PREEMPT_RT würde vor allem die Softirqs als Threads mit eigener Priorität laufen lassen. Erst dann hilft eine Priorität auch gegen Netzlast.
+- Ein Kernel mit PREEMPT_RT lässt Interrupts und Softirqs als Threads mit eigener Priorität laufen. Das folgt im nächsten Abschnitt.
+
+### PREEMPT_RT
+
+Seit Linux 6.12 ist PREEMPT_RT im Mainline-Kernel. In 6.18 setzen aber nur x86, arm64, riscv und loongarch `ARCH_SUPPORTS_RT` (`kernel/Kconfig.preempt`). Für 32-Bit-ARM fehlt die Freigabe noch. OE-Core bringt das Rezept `linux-yocto-rt_6.18.bb` mit. Es baut den Branch `v6.18/standard/preempt-rt/base`, und dort schaltet der Patch „ARM: Allow to enable RT“ (`select ARCH_SUPPORTS_RT` in `arch/arm/Kconfig`) ARM frei. Das Rezept erlaubt nur qemu-Maschinen. Die Kernel-Beschreibung für den BeagleBone (`bsp/beaglebone/beaglebone-preempt-rt.scc`) liegt aber schon im yocto-kernel-cache.
+
+Eingeschaltet wird der RT-Kernel mit zwei Dateien:
+
+```
+# meta-bbb/recipes-kernel/linux/linux-yocto-rt_%.bbappend
+COMPATIBLE_MACHINE:beaglebone-yocto = "beaglebone-yocto"
+KMACHINE:beaglebone-yocto ?= "beaglebone"
+FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
+SRC_URI += "file://cpts.cfg"
+
+# conf/local.inc
+PREFERRED_PROVIDER_virtual/kernel = "linux-yocto-rt"
+```
+
+`cpts.cfg` muss im RT-bbappend noch einmal stehen, weil `linux-yocto_%.bbappend` nur für das Rezept `linux-yocto` gilt. Ohne die Zeile in `local.inc` baut Yocto wieder den normalen Kernel. Der Kernel liegt im Root-Dateisystem, deshalb kommt er mit dem normalen SWUpdate-Image aufs Board. Schlägt das fehl, bleibt die andere Seite A/B als Rückfall.
+
+```
+root@beaglebone-yocto:~# uname -a
+Linux beaglebone-yocto 6.18.54-rt6-yocto-preempt-rt #1 PREEMPT_RT ... armv7l GNU/Linux
+```
+
+Mit RT laufen die Interrupts des CPSW als Threads `irq/32-4a100000.switch` bis `irq/34-…` mit SCHED_FIFO 50. Auch die Netz-Softirqs laufen in diesen Threads. Die Init-Skripte setzen ptp4l und phc2sys mit `chrt -f -p 40` auf SCHED_FIFO 40. Das liegt über normalen Prozessen und unter den IRQ-Threads, die ihnen die Pakete liefern. `chrt` stammt aus `util-linux-chrt`, BusyBox hat es nicht.
+
+#### timerfd unter RT
+
+Unter PREEMPT_RT laufen hrtimer, die nicht ausdrücklich als „hard“ markiert sind, im Softirq ab (`__hrtimer_setup()` in `kernel/time/hrtimer.c`). Dafür gibt es den Thread `ktimers/0`, und der läuft mit SCHED_FIFO 1 (`ktimerd_setup()` in `kernel/softirq.c`). Ein `timerfd` gehört dazu. `rtp-tx` mit `-r 60` wartet also auf einen Thread mit Priorität 1. Unter `scp` laufen die IRQ-Threads mit 50 davor, und das Aufwachen verzögert sich. Ein Schlaf mit `clock_nanosleep` aus einer Task mit SCHED_FIFO bekommt dagegen automatisch einen harten Timer (`__hrtimer_setup_sleeper()`, gleiche Datei). Er läuft im Interrupt ab und weckt `rtp-tx` direkt.
+
+#### Messung mit RT
+
+Je 60 s wie oben. Bei RT läuft `rtp-tx` mit `-r 60`, also über den IRQ-Threads. Die Spalte „Warten“ nennt die Fassung von `rtp-tx`. „ktimers 61“ heißt: `ktimers/0` war für den Lauf mit `chrt -f -p 61` über `rtp-tx` gestellt.
+
+| Kernel | Warten | Last | `-r` | wake mittel / max | tx mittel / max | tx > 1 ms | tx > 2 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Standard | timerfd | keine | – | 0,038 / 10,1 ms | 0,187 / 10,3 ms | 45 | 22 |
+| RT | timerfd | keine | – | 0,037 / 0,97 ms | 0,182 / 1,34 ms | 77 | 0 |
+| RT | nanosleep | keine | – | 0,036 / 1,32 ms | 0,176 / 1,50 ms | 27 | 0 |
+| Standard | timerfd | keine | 50 | 0,031 / 1,70 ms | 0,178 / 1,92 ms | 3 | 0 |
+| RT | timerfd | keine | 60 | 0,044 / 1,11 ms | 0,189 / 1,29 ms | 4 | 0 |
+| RT | nanosleep | keine | 60 | 0,021 / 0,07 ms | 0,157 / 0,46 ms | 0 | 0 |
+| Standard | timerfd | `scp` | – | 0,850 / 14,5 ms | 1,123 / 15,3 ms | 26 831 | 7 777 |
+| RT | timerfd | `scp` | – | 17,3 / 90,4 ms | 17,7 / 90,6 ms | 32 829 | 27 882 |
+| Standard | timerfd | `scp` | 50 | 0,114 / 0,82 ms | 0,366 / 1,14 ms | 23 | 0 |
+| RT | timerfd | `scp` | 60 | 0,110 / 2,19 ms | 0,391 / 4,51 ms | 1 332 | 144 |
+| RT | timerfd, ktimers 61 | `scp` | 60 | 0,071 / 0,32 ms | 0,338 / 4,46 ms | 776 | 110 |
+| RT | nanosleep | `scp` | 60 | 0,058 / 0,24 ms | 0,311 / 4,50 ms | 600 | 64 |
+| Standard | timerfd | CPU | 50 | 0,046 / 0,35 ms | 0,200 / 0,55 ms | 0 | 0 |
+| RT | timerfd | CPU | 60 | 0,062 / 0,82 ms | 0,213 / 1,01 ms | 1 | 0 |
+| RT | timerfd, ktimers 61 | CPU | 60 | 0,044 / 0,20 ms | 0,191 / 0,44 ms | 0 | 0 |
+| RT | nanosleep | CPU | 60 | 0,035 / 0,07 ms | 0,178 / 0,45 ms | 0 | 0 |
+
+Folgen:
+
+- Ohne Last verschwindet mit RT der seltene 10-ms-Ausreißer, auch ohne Priorität. Lange Abschnitte mit gesperrten Interrupts und lange Softirqs gibt es unter RT nicht mehr.
+- Ohne Priorität ist RT unter Netzlast viel schlechter: bis zu 90 ms. Die Netzverarbeitung läuft jetzt in IRQ-Threads mit SCHED_FIFO 50 und damit vor jedem normalen Prozess. Unter RT braucht ein Echtzeitprogramm eine Priorität.
+- Mit `timerfd` wacht `rtp-tx` trotz `-r 60` bis zu 2,2 ms zu spät auf, weil `ktimers/0` nur Priorität 1 hat. Hebt man `ktimers/0` an oder wartet mit `clock_nanosleep`, sinkt der späteste Wake auf 0,2–0,3 ms. `clock_nanosleep` braucht keinen Eingriff am System. `ktimers` höher zu stellen, würde alle weichen Timer aller Prozesse mit hoher Priorität ablaufen lassen.
+- Mit `clock_nanosleep` liegt der späteste Wake bei RT ohne Last und unter CPU-Last unter 0,1 ms, beim Standard-Kernel mit `timerfd` waren es 1,7 bzw. 0,35 ms.
+- Offen ist der Sendeweg unter `scp`. `rtp-tx` wacht pünktlich auf, der TX-Zeitstempel kommt aber bis zu 4,5 ms zu spät, beim Standard-Kernel waren es 1,1 ms. Vermutung, nicht geprüft: Ist die TX-Queue des Treibers voll, landet das Paket in der qdisc und wird später von einem anderen Thread verschickt, der eine niedrigere Priorität hat. Klären ließe sich das mit ftrace.
+- Für die 5 ms Latenz des AVIO ist auch mit RT kein Paket zu spät.
+- Ohne `-r` wachte `rtp-tx` in einem Lauf einmal 16 µs zu früh auf. Zwischen dem Lesen von MONOTONIC und REALTIME wurde es vermutlich verdrängt, und die Umrechnung stimmte nicht mehr.

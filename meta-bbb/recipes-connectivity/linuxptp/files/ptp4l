@@ -3,9 +3,23 @@
 DAEMON=/usr/sbin/ptp4l
 test -x "$DAEMON" || exit 0
 
+# SCHED_FIFO 40: above normal tasks (scp, CPU load), below the IRQ
+# threads of a PREEMPT_RT kernel (FIFO 50) that deliver the packets.
+PRIO=40
+set_prio() {
+    command -v chrt >/dev/null || return 0
+    # start-stop-daemon -b may write the pid file after it returns.
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        [ -s /var/run/ptp4l.pid ] && break
+        sleep 0.1
+    done
+    chrt -f -p $PRIO "$(cat /var/run/ptp4l.pid)" >/dev/null
+}
+
 case "$1" in
     start)
         start-stop-daemon -S -b -m -p /var/run/ptp4l.pid -x "$DAEMON" -- -f /etc/linuxptp/ptp4l.conf
+        set_prio
         ;;
     stop)
         start-stop-daemon -K -p /var/run/ptp4l.pid
@@ -15,6 +29,7 @@ case "$1" in
         start-stop-daemon -K -p /var/run/ptp4l.pid
         sleep 1
         start-stop-daemon -S -b -m -p /var/run/ptp4l.pid -x "$DAEMON" -- -f /etc/linuxptp/ptp4l.conf
+        set_prio
         ;;
     *)
         echo "Usage: $0 {start|stop|restart}" >&2

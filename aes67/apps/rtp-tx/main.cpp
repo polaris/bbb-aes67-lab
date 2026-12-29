@@ -94,12 +94,47 @@ void usage(const char* prog)
                  prog, kMaxChannels);
 }
 
-int64_t realtime_ns()
+int64_t clock_ns(clockid_t clock)
 {
     timespec t{};
-    clock_gettime(CLOCK_REALTIME, &t);
+    clock_gettime(clock, &t);
     return static_cast<int64_t>(t.tv_sec) * 1'000'000'000 + t.tv_nsec;
 }
+
+int64_t realtime_ns() { return clock_ns(CLOCK_REALTIME); }
+
+// Reports steps of CLOCK_REALTIME (phc2sys -S, settimeofday). A timerfd
+// with TFD_TIMER_CANCEL_ON_SET is armed far in the future and never
+// expires; after a step, read() fails once with ECANCELED.
+class StepDetector {
+public:
+    bool open()
+    {
+        fd_ = timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC | TFD_NONBLOCK);
+        return fd_ >= 0 && arm();
+    }
+
+    // True if the clock was stepped since the last call.
+    bool stepped()
+    {
+        uint64_t expirations;
+        if (read(fd_, &expirations, sizeof expirations) < 0 && errno == ECANCELED) {
+            arm();
+            return true;
+        }
+        return false;
+    }
+
+private:
+    bool arm()
+    {
+        itimerspec its{};
+        its.it_value.tv_sec = static_cast<time_t>(realtime_ns() / 1'000'000'000) + 365 * 86400;
+        return timerfd_settime(fd_, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &its, nullptr) == 0;
+    }
+
+    int fd_ = -1;
+};
 
 // Minimum, mean and maximum, in nanoseconds.
 struct Stats {
@@ -335,13 +370,14 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    // Timer on CLOCK_REALTIME with an absolute expiry, like
-    // clock_nanosleep(TIMER_ABSTIME). TFD_TIMER_CANCEL_ON_SET makes
-    // read() fail with ECANCELED when the clock is stepped (phc2sys
-    // after an AVIO restart), instead of sleeping until the old time.
-    const int tfd = timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC);
-    if (tfd < 0) {
-        std::perror("rtp-tx: timerfd_create");
+    // The loop sleeps with clock_nanosleep on CLOCK_MONOTONIC, not with
+    // a timerfd: on PREEMPT_RT a timerfd expires in the ktimers thread
+    // (SCHED_FIFO 1), so an RT task waits behind the IRQ threads.
+    // clock_nanosleep from an RT task gets a hard hrtimer. Steps of
+    // CLOCK_REALTIME are caught by StepDetector after each wakeup.
+    StepDetector steps;
+    if (!steps.open()) {
+        std::perror("rtp-tx: timerfd");
         return 1;
     }
 
@@ -423,21 +459,24 @@ int main(int argc, char** argv)
             continue;
         }
 
-        itimerspec its{};
-        its.it_value.tv_sec = static_cast<time_t>(target / 1'000'000'000);
-        its.it_value.tv_nsec = static_cast<long>(target % 1'000'000'000);
-        if (timerfd_settime(tfd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &its, nullptr) != 0) {
-            std::perror("rtp-tx: timerfd_settime");
-            break;
-        }
-        uint64_t expirations;
-        if (read(tfd, &expirations, sizeof expirations) < 0) {
-            if (errno == ECANCELED)
-                resync("clock was set", kRate / 10);
-            else if (errno != EINTR) {
-                std::perror("rtp-tx: read timerfd");
+        // Target on CLOCK_MONOTONIC: the remaining time is under 10 ms,
+        // so the rate difference of the two clocks does not matter.
+        const int64_t deadline = clock_ns(CLOCK_MONOTONIC) + (target - realtime_ns());
+        if (deadline > 0) {
+            timespec ts{};
+            ts.tv_sec = static_cast<time_t>(deadline / 1'000'000'000);
+            ts.tv_nsec = static_cast<long>(deadline % 1'000'000'000);
+            const int rc = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr);
+            if (rc == EINTR)
+                continue;
+            if (rc != 0) {
+                errno = rc;
+                std::perror("rtp-tx: clock_nanosleep");
                 break;
             }
+        }
+        if (steps.stepped()) {
+            resync("clock was set", kRate / 10);
             continue;
         }
         const int64_t wake = realtime_ns();
@@ -537,6 +576,5 @@ int main(int argc, char** argv)
     std::printf("\n");
     wake_h.print("wake-up after target");
     tx_h.print("driver TX timestamp after target");
-    ::close(tfd);
     return 0;
 }
