@@ -17,6 +17,16 @@ uint32_t rtp_timestamp(PtpTime t, uint32_t sample_rate, uint32_t offset)
     return static_cast<uint32_t>(samples_since_epoch(t, sample_rate)) + offset;
 }
 
+PtpTime sample_time(uint64_t sample, uint32_t sample_rate)
+{
+    // Split into whole seconds first: sample * 1e9 would overflow
+    // 64 bits for PTP (TAI) dates after about 4 days at 48 kHz.
+    const uint64_t seconds = sample / sample_rate;
+    const uint64_t rest = sample % sample_rate;
+    const uint64_t ns = (rest * 1'000'000'000u + sample_rate - 1) / sample_rate;
+    return PtpTime{seconds, static_cast<uint32_t>(ns)};
+}
+
 uint64_t to_ns(PtpTime t)
 {
     return t.seconds * 1'000'000'000u + t.nanoseconds;

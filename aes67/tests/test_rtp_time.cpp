@@ -103,6 +103,29 @@ void test_rtp_to_ptp()
              t_ns);
 }
 
+void test_sample_time()
+{
+    using aes67::sample_time;
+    // 48 samples = 1 ms exactly.
+    CHECK_EQ(sample_time(48, 48000).seconds, 0u);
+    CHECK_EQ(sample_time(48, 48000).nanoseconds, 1'000'000u);
+    // Sample 1 at 48 kHz is at 20833.33 ns, rounded up.
+    CHECK_EQ(sample_time(1, 48000).nanoseconds, 20834u);
+    // The reverse of samples_since_epoch for every sample in a second,
+    // also at a PTP time in 2026 (seconds * rate * 1e9 overflows).
+    for (uint32_t rate : {44100u, 48000u, 96000u}) {
+        const uint64_t base = 1'798'000'000ull * rate;
+        for (uint64_t n = base; n < base + rate; ++n) {
+            if (aes67::samples_since_epoch(sample_time(n, rate), rate) != n) {
+                CHECK_EQ(aes67::samples_since_epoch(sample_time(n, rate), rate), n);
+                break;
+            }
+        }
+        CHECK_EQ(sample_time(base, rate).seconds, 1'798'000'000u);
+        CHECK_EQ(sample_time(base, rate).nanoseconds, 0u);
+    }
+}
+
 } // namespace
 
 int main()
@@ -119,5 +142,6 @@ int main()
     test_age_with_offset();
     test_rtp_to_ptp();
 
+    test_sample_time();
     return test::result();
 }

@@ -218,6 +218,33 @@ void test_not_sdp_is_ignored()
     CHECK(dir.entries().empty());
 }
 
+void test_build_roundtrip()
+{
+    aes67::SapOrigin origin;
+    origin.bytes[0] = 192; origin.bytes[1] = 168; origin.bytes[2] = 178; origin.bytes[3] = 115;
+    const std::string sdp = kSdp;
+    const uint16_t hash = aes67::sap_hash(sdp);
+    uint8_t buf[1024];
+    for (bool deletion : {false, true}) {
+        const std::size_t n = aes67::build_sap(origin, hash, deletion, sdp, buf, sizeof buf);
+        CHECK_EQ(n, 8 + 16 + sdp.size());
+        SapPacket p;
+        CHECK(parse_sap(buf, n, p) == SapError::Ok);
+        CHECK(p.deletion == deletion);
+        CHECK_EQ(p.msg_id_hash, hash);
+        CHECK(p.origin == origin);
+        CHECK_STR(std::string(p.payload_type), "application/sdp");
+        CHECK_STR(std::string(p.payload), sdp);
+    }
+    CHECK_EQ(aes67::build_sap(origin, hash, false, sdp, buf, 8 + 16 + sdp.size() - 1), 0u);
+}
+
+void test_hash_changes_with_payload()
+{
+    CHECK(aes67::sap_hash("o=- 1 1") != aes67::sap_hash("o=- 1 2"));
+    CHECK(aes67::sap_hash("") != 0);
+}
+
 } // namespace
 
 int main()
@@ -229,5 +256,7 @@ int main()
     test_directory_hash_zero();
     test_directory_timeout();
     test_not_sdp_is_ignored();
+    test_build_roundtrip();
+    test_hash_changes_with_payload();
     return test::result();
 }

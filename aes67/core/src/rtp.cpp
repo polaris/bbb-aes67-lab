@@ -60,6 +60,19 @@ RtpError parse_rtp(const uint8_t* data, std::size_t len, RtpPacket& out)
     return RtpError::Ok;
 }
 
+void write_rtp_header(uint8_t* dst, bool marker, uint8_t payload_type, uint16_t sequence,
+                      uint32_t timestamp, uint32_t ssrc)
+{
+    dst[0] = 0x80; // V=2
+    dst[1] = static_cast<uint8_t>((marker ? 0x80 : 0) | (payload_type & 0x7f));
+    dst[2] = static_cast<uint8_t>(sequence >> 8);
+    dst[3] = static_cast<uint8_t>(sequence);
+    for (int i = 0; i < 4; ++i) {
+        dst[4 + i] = static_cast<uint8_t>(timestamp >> (24 - 8 * i));
+        dst[8 + i] = static_cast<uint8_t>(ssrc >> (24 - 8 * i));
+    }
+}
+
 const char* to_string(RtpError e)
 {
     switch (e) {

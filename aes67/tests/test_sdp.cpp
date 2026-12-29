@@ -226,6 +226,76 @@ void test_find_origin_for_deletion()
     CHECK(!aes67::find_sdp_origin("v=0\r\ns=x\r\n", o));
 }
 
+// format_sdp() writes the AVIO's SDP back line by line. The only line
+// it does not know is a=keywds:Dante.
+void test_format_reproduces_avio_sdp()
+{
+    std::string text = read_file(AES67_TEST_DATA_DIR "/avio-flow2.sdp");
+    aes67::Sdp sdp;
+    CHECK(aes67::parse_sdp(text, sdp) == aes67::SdpError::Ok);
+
+    std::string expected;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        std::size_t end = text.find('\n', pos);
+        if (end == std::string::npos)
+            end = text.size();
+        std::string line = text.substr(pos, end - pos);
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line != "a=keywds:Dante" && !line.empty())
+            expected += line + "\r\n";
+        pos = end + 1;
+    }
+    CHECK_STR(aes67::format_sdp(sdp), expected);
+}
+
+// What rtp-tx announces must be readable by our own parser.
+void test_format_roundtrip()
+{
+    aes67::Sdp in;
+    in.origin.username = "-";
+    in.origin.session_id = "123";
+    in.origin.session_version = 7;
+    in.origin.address = "192.168.178.115";
+    in.session_name = "BBB rtp-tx";
+    in.connection_address = "239.69.100.1";
+    in.ttl = 32;
+    in.port = 5004;
+    in.payload_type = 98;
+    in.encoding = "L24";
+    in.clock_rate = 48000;
+    in.channels = 8;
+    in.ptime_us = 125;
+    in.has_refclk = true;
+    in.refclk.source = "ptp";
+    in.refclk.ptp_version = "IEEE1588-2008";
+    in.refclk.ptp_gmid = "00-1D-C1-FF-FE-50-27-85";
+    in.refclk.ptp_domain = 0;
+    in.has_mediaclk_direct = true;
+    in.mediaclk_offset = 0;
+
+    const std::string text = aes67::format_sdp(in);
+    aes67::Sdp out;
+    CHECK(aes67::parse_sdp(text, out) == aes67::SdpError::Ok);
+    CHECK(out.origin.same_session(in.origin));
+    CHECK_EQ(out.origin.session_version, 7u);
+    CHECK_STR(out.session_name, "BBB rtp-tx");
+    CHECK_STR(out.connection_address, "239.69.100.1");
+    CHECK_EQ(out.ttl, 32);
+    CHECK_EQ(out.port, 5004);
+    CHECK_EQ(out.payload_type, 98);
+    CHECK_STR(out.encoding, "L24");
+    CHECK_EQ(out.clock_rate, 48000u);
+    CHECK_EQ(out.channels, 8);
+    CHECK_EQ(out.ptime_us, 125u);
+    CHECK(out.has_refclk);
+    CHECK_STR(out.refclk.ptp_gmid, "00-1D-C1-FF-FE-50-27-85");
+    CHECK_EQ(out.refclk.ptp_domain, 0);
+    CHECK(out.has_mediaclk_direct);
+    CHECK(text.find("a=ptime:0.125\r\n") != std::string::npos);
+}
+
 } // namespace
 
 int main()
@@ -243,5 +313,7 @@ int main()
     test_malformed_fields();
     test_truncated_text();
     test_find_origin_for_deletion();
+    test_format_reproduces_avio_sdp();
+    test_format_roundtrip();
     return test::result();
 }

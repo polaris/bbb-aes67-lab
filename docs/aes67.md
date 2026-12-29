@@ -745,3 +745,119 @@ Ablauf:
 ### SAP-Socket offen lassen
 
 Ein Fehler, der erst ohne ein zweites Programm auffiel: `rtp-rx` schloss den SAP-Socket, als das SDP da war, und trat sofort danach der RTP-Gruppe bei. Dann kamen genau 2711 Pakete an, also 2,7 s, danach keines mehr. Mit dem SDP aus einer Datei, oder während ein `sap-list` die SAP-Gruppe offen hielt, lief der Strom durch. Ebenso, wenn zwischen dem Verlassen der SAP-Gruppe und dem Beitritt zur RTP-Gruppe einige 10 ms lagen. Vermutlich verarbeitet der SG250 das IGMP-Leave und den Join, die innerhalb einer Millisekunde kommen, nicht richtig. Belegt ist das ohne Mitschnitt nicht. `rtp-rx` lässt den SAP-Socket jetzt offen und meldet, wenn sein Strom gelöscht, geändert oder neu angekündigt wird.
+
+## 6. Senden
+
+`rtp-tx` erzeugt einen Sinuston, schickt ihn als AES67-Strom und kündigt ihn per SAP an. Der AVIO nimmt den Strom an, im Dante Controller lässt er sich wie ein Dante-Sender auf die Eingänge legen.
+
+### Aufbau
+
+| Datei | Inhalt |
+| --- | --- |
+| `core/include/aes67/sdp.hpp` | `format_sdp()`: schreibt ein SDP in der Reihenfolge des AVIO. Ein Test schreibt das SDP des AVIO bis auf `a=keywds:Dante` Zeile für Zeile identisch zurück |
+| `core/include/aes67/sap.hpp` | `build_sap()` und `sap_hash()` (FNV-1a, auf 16 Bit gefaltet, nie 0) |
+| `core/include/aes67/rtp.hpp`, `l24.hpp` | `write_rtp_header()`, `int32_to_l24()` |
+| `core/include/aes67/rtp_time.hpp` | `sample_time()`: PTP-Zeit eines Samples, die Umkehrung von `samples_since_epoch()` |
+| `core/include/aes67/sine.hpp` | Sinus aus der absoluten Sample-Nummer |
+| `core/include/aes67/ptp_mgmt.hpp` | PTP-Management-Nachricht GET `PARENT_DATA_SET` bauen und die Antwort lesen (IEEE 1588-2008, Abschnitt 15) |
+| `platform/linux/include/aes67/linux/udp.hpp` | `MulticastSender`: DSCP über `IP_TOS`, TTL, Interface, TX-Zeitstempel des Treibers |
+| `platform/linux/include/aes67/linux/pmc.hpp` | `PmcClient`: fragt ptp4l über dessen Unix-Socket, wie `pmc -u` |
+| `apps/rtp-tx/main.cpp` | Programm |
+
+### Zeitrechnung
+
+Paket k trägt die Samples n bis n+47, also 1 ms bei 48 kHz. Sein RTP-Zeitstempel ist n mod 2³² (`a=mediaclk:direct=0`: Samples seit der PTP-Epoche). Gesendet wird, wenn die PTP-Zeit das Sample n+48 erreicht. Erst dann gibt es alle Samples des Pakets, so wie bei einem Gerät, das Audio aufnimmt. Ein Empfänger misst deshalb mindestens 1 ms Paketalter, wie beim AVIO.
+
+`sample_time()` rechnet n in Sekunden und Nanosekunden um. n × 10⁹ würde bei einer PTP-Zeit nach TAI schon nach etwa 4 Tagen bei 48 kHz 64 Bit sprengen, deshalb werden zuerst die ganzen Sekunden abgetrennt. Gerundet wird aufwärts, damit nie vor dem Sample gesendet wird.
+
+Der Sinus hängt nur von n ab: Phase = (n × f) mod 48000, ganzzahlig und damit exakt. Der Ton bleibt stetig, auch nach einem Sprung der PTP-Zeit, und es gibt keinen Zustand, der weglaufen kann.
+
+Die PTP-Zeit kommt wie bei `rtp-rx` von der PHC: `rtp-tx` misst jede Sekunde `REALTIME − PHC` und rechnet den Sendezeitpunkt in `CLOCK_REALTIME` um.
+
+### Warten mit timerfd statt clock_nanosleep
+
+Der Plan sah `clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, …)` vor. Das Problem: Stellt phc2sys die Systemuhr per Step zurück, etwa nach einem Neustart des AVIO, schläft `clock_nanosleep` bis zum alten Zeitpunkt, also unter Umständen Stunden. `rtp-tx` nutzt deshalb einen `timerfd` auf `CLOCK_REALTIME` mit `TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET` (`man 2 timerfd_create`). Er wartet genauso auf einen absoluten Zeitpunkt, aber `read()` kehrt mit `ECANCELED` zurück, sobald die Uhr gestellt wird. Ein Step mit `clock_adjtime(ADJ_SETOFFSET)`, wie ihn phc2sys macht, zählt dazu (`clock_was_set()` in `kernel/time/timekeeping.c`). Dann misst `rtp-tx` den Versatz neu:
+
+- Hat sich nur die Systemuhr bewegt und die PTP-Zeit nicht, läuft der Strom ohne Sprung weiter.
+- Ist die PTP-Zeit gesprungen (ptp4l hat die PHC gestellt), beginnt `rtp-tx` am nächsten Paketrand der neuen Zeit und meldet `resync`.
+
+Dazu kommt `prctl(PR_SET_TIMERSLACK, 1)`. Standardmäßig darf der Kernel einen Timer bis zu 50 µs später auslösen, um Weckvorgänge zusammenzulegen.
+
+### Grandmaster aus ptp4l
+
+`a=ts-refclk` braucht die ID des Grandmasters. `rtp-tx` fragt sie wie `pmc -u -b 0 'GET PARENT_DATA_SET'` über den Unix-Socket von ptp4l ab. ptp4l bietet zwei Sockets an, `/var/run/ptp4l` und `/var/run/ptp4lro`. Der zweite beantwortet nur GET, das reicht hier. Der Client bindet einen eigenen Socket `/var/run/rtp-tx.<pid>`, damit ptp4l antworten kann.
+
+Die Anfrage wiederholt `rtp-tx` mit jeder SAP-Ankündigung, ohne auf die Antwort zu warten. Die Antwort holt die Hauptschleife später ab. Wechselt der Grandmaster, erhöht `rtp-tx` die Version in `o=`, berechnet den Hash neu und kündigt sofort an.
+
+### SAP
+
+Ziel `239.255.255.255:9875`, TTL 255, DSCP 0 wie beim AVIO. Ankündigung alle 30 s wie bei Dante (`-s`). RFC 2974 verlangt eigentlich mindestens 300 s, Abschnitt 3 dieser Anleitung. Beim Beenden durch Ctrl-C, SIGTERM oder `-d` geht eine Löschung mit demselben Hash und demselben SDP raus. Im Dante Controller verschwindet der Strom dann sofort statt nach dem Timeout.
+
+### Bedienung
+
+```
+/data/rtp-tx [-i eth0] [-n name] [-a group] [-c channels] [-f Hz] [-l dBFS]
+             [-d seconds] [-s sap-interval] [-r prio] [-L]
+```
+
+Standard: „BBB rtp-tx“, `239.69.100.1:5004`, 2 Kanäle, L24, 48 kHz, 1 ms, PT 97, DSCP 34, TTL 32. Kanal c bekommt c × f, also 440 Hz links und 880 Hz rechts bei −12 dBFS. `-r` setzt SCHED_FIFO mit der angegebenen Priorität und sperrt den Speicher (`mlockall`). `-L` schaltet `IP_MULTICAST_LOOP` ein, dann empfangen `rtp-rx` und `sap-list` auf dem Board den eigenen Strom.
+
+Gegenprobe auf dem Board:
+
+```
+root@beaglebone-yocto:/data# ./rtp-tx -L -s 2 -d 18 > /tmp/tx.log &
+root@beaglebone-yocto:/data# ./rtp-rx -n "BBB rtp-tx" -d 10 -o /tmp/tx.wav
+stream "BBB rtp-tx": 239.69.100.1:5004, L24/48000/2, PT 97
+[   2 s] pkts 2001 lost 0 dup 0 late 0 ts-jump 0 drops 0 jitter 0.060 ms age 1.172/1.203/1.844 ms peak -12.0 -12.0 dBFS
+...
+done: 10002 packets, 0 lost, 0 duplicate, 0 late, 0 invalid, 0 resync, 0 wrong stream, 0 bad, 0 SSRC changes, socket drops 0
+```
+
+Die WAV-Datei enthält 440 Hz und 880 Hz mit genau −12,0 dBFS. Die nächsten Linien im Spektrum liegen bei −160 dBFS.
+
+### Im Dante Controller
+
+Der Strom erscheint als Sender „BBB rtp-tx“ mit den Kanälen 01 und 02 und lässt sich auf Left und Right des AVIO legen. Die Empfangslatenz des AVIO steht auf 5 ms. Bei 1 ms kämen vermutlich alle Pakete zu spät, weil sie beim Absenden schon 1,2 ms alt sind. Ausprobiert ist das nicht.
+
+Am PC erscheint der Strom als Aufnahmegerät „Dante USB Receive“. Hören lässt er sich über `mmsys.cpl` → Aufnahme → Dante USB Receive → Abhören, mit Wiedergabe über den UCA222 („USB Audio CODEC“). Dabei sind Aussetzer zu hören, die wie Paketverluste klingen. Sie entstehen aber erst beim Abhören: Der AVIO läuft im PTP-Takt, der UCA222 mit seinem eigenen Quarz, und Windows gleicht den Unterschied aus, indem es Samples verwirft oder verdoppelt. Eine Aufnahme mit Audacity direkt von „Dante USB Receive“ klingt sauber und enthält in 21 s keinen einzigen Sprung im Sinus.
+
+Nach dem Beenden von `rtp-tx` verschwindet der Strom sofort aus dem Dante Controller.
+
+### Wie genau gesendet wird
+
+`rtp-tx` misst zwei Zeiten, jeweils relativ zum Sollzeitpunkt:
+
+- **wake:** wann das Programm nach dem Timer wieder läuft (`CLOCK_REALTIME` direkt nach `read()`)
+- **tx:** wann der Treiber das Paket an die Hardware gibt, als Software-Zeitstempel (`SO_TIMESTAMPING` mit `SOF_TIMESTAMPING_TX_SOFTWARE`). Die CPTS stempelt beim Senden nur PTP-Nachrichten, für RTP gibt es keinen Hardware-Zeitstempel. Der Kernel liefert den Zeitstempel über die Fehler-Queue des Sockets. Mit `SOF_TIMESTAMPING_OPT_ID` sind die Pakete durchnummeriert, so lässt er sich dem Soll zuordnen.
+
+Dauerlauf ohne Last über 5,9 h, 21 392 533 Pakete, 0 Sendefehler, 0 Resyncs:
+
+| Abstand zum Soll | wake | tx |
+| --- | --- | --- |
+| 25–50 µs | 96,73 % | – |
+| 150–200 µs | – | 94,59 % |
+| 200–500 µs | 0,33 % | 5,18 % |
+| 0,5–1 ms | 0,065 % | 0,21 % |
+| 1–5 ms | 0,001 % | 0,018 % |
+| über 5 ms | 78 Pakete | 82 Pakete |
+
+Der Weg von `read()` bis zum Treiber kostet also etwa 0,15 ms: UDP, IP, Queue und Treiber auf dem Cortex-A8 mit 1 GHz.
+
+Je 60 s unter Last, mit normaler Planung und mit `-r 50` (SCHED_FIFO). `scp` kopiert 50 MB in Schleife vom PC zum Board. Die CPU-Last sind zwei Shell-Schleifen `while :; do :; done`:
+
+| Last | `-r` | wake mittel / max | tx mittel / max | tx > 1 ms | tx > 2 ms | tx > 5 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| keine | – | 0,038 / 10,1 ms | 0,187 / 10,3 ms | 45 | 22 | 14 |
+| keine | 50 | 0,031 / 1,70 ms | 0,178 / 1,92 ms | 3 | 0 | 0 |
+| `scp` | – | 0,850 / 14,5 ms | 1,123 / 15,3 ms | 26 831 | 7 777 | 478 |
+| `scp` | 50 | 0,114 / 0,82 ms | 0,366 / 1,14 ms | 23 | 0 | 0 |
+| CPU | – | 2,695 / 20,0 ms | 2,846 / 20,2 ms | 30 639 | 26 036 | 14 154 |
+| CPU | 50 | 0,046 / 0,35 ms | 0,200 / 0,55 ms | 0 | 0 | 0 |
+
+Folgen:
+
+- Ohne Echtzeitpriorität teilt sich `rtp-tx` die CPU mit den Schleifen nach CFS. Fast jedes vierte Paket ist dann mehr als 5 ms zu spät und kommt beim AVIO bei 5 ms Latenz nicht mehr rechtzeitig an.
+- Mit SCHED_FIFO verdrängt `rtp-tx` normale Prozesse sofort. Unter CPU-Last ist es dann sogar etwas schneller als ohne Last. Vermutlich, weil die CPU nicht in einen Schlafzustand fällt, aus dem sie erst aufwachen muss. Geprüft ist das nicht.
+- Unter `scp` bleibt mit `-r 50` ein Rest von bis zu 1,1 ms. Der Empfang läuft in Softirqs. Die laufen vor jedem Thread, auch vor einem SCHED_FIFO-Thread, solange sie nicht an `ksoftirqd` abgegeben werden. Dazu kommt die volle Leitung zum Board, Abschnitt 5.
+- Auch ohne Last gibt es einzelne Pakete mit 10 ms Verspätung. Mit `-r 50` verschwinden sie. Ein normaler Prozess oder Kernel-Thread hat die CPU so lange belegt, welcher es war, ist nicht untersucht.
+- Ein Kernel mit PREEMPT_RT würde vor allem die Softirqs als Threads mit eigener Priorität laufen lassen. Erst dann hilft eine Priorität auch gegen Netzlast.

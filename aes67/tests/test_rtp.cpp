@@ -1,3 +1,4 @@
+#include "aes67/sine.hpp"
 #include <cstdint>
 #include <vector>
 
@@ -241,6 +242,51 @@ void test_stats_jitter()
     CHECK(a.jitter() > 23.0 && a.jitter() < 25.0);
 }
 
+void test_write_header()
+{
+    uint8_t buf[aes67::kRtpHeaderSize + 6] = {};
+    aes67::write_rtp_header(buf, true, 97, 0xfffe, 0xdeadbeef, 0x00080af6);
+    aes67::RtpPacket p;
+    CHECK(aes67::parse_rtp(buf, sizeof buf, p) == aes67::RtpError::Ok);
+    CHECK_EQ(p.version, 2);
+    CHECK(p.marker);
+    CHECK_EQ(p.payload_type, 97);
+    CHECK_EQ(p.sequence, 0xfffe);
+    CHECK_EQ(p.timestamp, 0xdeadbeefu);
+    CHECK_EQ(p.ssrc, 0x00080af6u);
+    CHECK_EQ(p.payload_size, 6u);
+}
+
+void test_l24_encode_roundtrip()
+{
+    const int32_t in[] = {0, 1, -1, 8388607, -8388608, 0x123456, -0x123456};
+    constexpr std::size_t n = sizeof in / sizeof in[0];
+    uint8_t l24[3 * n];
+    aes67::int32_to_l24(in, n, l24);
+    CHECK_EQ(l24[0 + 3 * 5], 0x12); // big endian
+    CHECK_EQ(l24[2 + 3 * 5], 0x56);
+    int32_t out[n];
+    aes67::l24_to_int32(l24, n, out);
+    for (std::size_t i = 0; i < n; ++i)
+        CHECK_EQ(out[i], in[i]);
+}
+
+void test_sine()
+{
+    // 1 kHz at 48 kHz: 48 samples per period, peak at sample 12.
+    const aes67::SineSource s(48000, 1000, 0.0);
+    CHECK_EQ(s.at(0), 0);
+    CHECK_EQ(s.at(12), 8388607);
+    CHECK_EQ(s.at(36), -8388607);
+    CHECK_EQ(s.at(24), 0);
+    // Continuous across any absolute position, also huge ones.
+    const uint64_t big = 1'700'000'000ull * 48000 + 12;
+    CHECK_EQ(s.at(big), 8388607);
+    // -20 dBFS is a tenth of full scale.
+    const aes67::SineSource quiet(48000, 1000, -20.0);
+    CHECK_EQ(quiet.at(12), 838861);
+}
+
 } // namespace
 
 int main()
@@ -253,5 +299,8 @@ int main()
     test_stats_timestamp_jump();
     test_stats_resync();
     test_stats_jitter();
+    test_write_header();
+    test_l24_encode_roundtrip();
+    test_sine();
     return test::result();
 }

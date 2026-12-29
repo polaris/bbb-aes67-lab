@@ -13,6 +13,16 @@ void l24_to_int32(const uint8_t* src, std::size_t count, int32_t* dst)
     }
 }
 
+void int32_to_l24(const int32_t* src, std::size_t count, uint8_t* dst)
+{
+    for (std::size_t i = 0; i < count; ++i, dst += 3) {
+        const uint32_t u = static_cast<uint32_t>(src[i]);
+        dst[0] = static_cast<uint8_t>(u >> 16);
+        dst[1] = static_cast<uint8_t>(u >> 8);
+        dst[2] = static_cast<uint8_t>(u);
+    }
+}
+
 void int32_to_s24le(const int32_t* src, std::size_t count, uint8_t* dst)
 {
     for (std::size_t i = 0; i < count; ++i, dst += 3) {

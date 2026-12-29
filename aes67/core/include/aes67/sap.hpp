@@ -38,6 +38,15 @@ enum class SapError {
     BadPayloadType,     // no terminating NUL after the payload type
 };
 
+// Builds a SAP packet with payload type "application/sdp" and no
+// authentication. Returns its length, 0 if 'cap' is too small.
+std::size_t build_sap(const SapOrigin& origin, uint16_t msg_id_hash, bool deletion,
+                      std::string_view payload, uint8_t* dst, std::size_t cap);
+
+// Message id hash for a payload: changes when the payload changes
+// (RFC 2974, section 5), never 0 (0 would mean "no hash").
+uint16_t sap_hash(std::string_view payload);
+
 SapError parse_sap(const uint8_t* data, std::size_t len, SapPacket& out);
 const char* to_string(SapError e);
 

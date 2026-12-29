@@ -333,6 +333,69 @@ SdpError parse_sdp(std::string_view text, Sdp& out)
     return SdpError::Ok;
 }
 
+namespace {
+
+// a=ptime in milliseconds: "1", "0.125", "0.25".
+std::string format_ptime(uint32_t us)
+{
+    std::string s = std::to_string(us / 1000);
+    uint32_t frac = us % 1000;
+    if (frac != 0) {
+        char digits[4] = {static_cast<char>('0' + frac / 100),
+                          static_cast<char>('0' + frac / 10 % 10),
+                          static_cast<char>('0' + frac % 10), 0};
+        std::string f(digits);
+        while (!f.empty() && f.back() == '0')
+            f.pop_back();
+        s += "." + f;
+    }
+    return s;
+}
+
+} // namespace
+
+std::string format_sdp(const Sdp& sdp)
+{
+    const std::string crlf = "\r\n";
+    const std::string pt = std::to_string(sdp.payload_type);
+    std::string s;
+    s += "v=0" + crlf;
+    s += "o=" + (sdp.origin.username.empty() ? std::string("-") : sdp.origin.username) + " " +
+         sdp.origin.session_id + " " + std::to_string(sdp.origin.session_version) +
+         " IN IP4 " + sdp.origin.address + crlf;
+    s += "s=" + sdp.session_name + crlf;
+    if (!sdp.info.empty())
+        s += "i=" + sdp.info + crlf;
+    s += "c=IN IP4 " + sdp.connection_address;
+    if (sdp.ttl != 0)
+        s += "/" + std::to_string(sdp.ttl);
+    s += crlf;
+    s += "t=0 0" + crlf;
+    s += "a=recvonly" + crlf;
+    s += "m=audio " + std::to_string(sdp.port) + " " +
+         (sdp.proto.empty() ? std::string("RTP/AVP") : sdp.proto) + " " + pt + crlf;
+    s += "a=rtpmap:" + pt + " " + sdp.encoding + "/" + std::to_string(sdp.clock_rate);
+    if (sdp.channels > 1)
+        s += "/" + std::to_string(sdp.channels);
+    s += crlf;
+    if (sdp.ptime_us != 0)
+        s += "a=ptime:" + format_ptime(sdp.ptime_us) + crlf;
+    if (sdp.has_refclk && sdp.refclk.source == "ptp") {
+        s += "a=ts-refclk:ptp=" + sdp.refclk.ptp_version;
+        if (sdp.refclk.ptp_traceable)
+            s += ":traceable";
+        else if (!sdp.refclk.ptp_gmid.empty()) {
+            s += ":" + sdp.refclk.ptp_gmid;
+            if (sdp.refclk.ptp_domain >= 0)
+                s += ":" + std::to_string(sdp.refclk.ptp_domain);
+        }
+        s += crlf;
+    }
+    if (sdp.has_mediaclk_direct)
+        s += "a=mediaclk:direct=" + std::to_string(sdp.mediaclk_offset) + crlf;
+    return s;
+}
+
 const char* to_string(SdpError e)
 {
     switch (e) {

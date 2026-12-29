@@ -89,6 +89,12 @@ bool parse_sdp_origin(std::string_view value, SdpOrigin& out);
 // which may carry only the o= line instead of the full SDP.
 bool find_sdp_origin(std::string_view text, SdpOrigin& out);
 
+// Writes an SDP for one audio stream from the fields of 'sdp', in the
+// line order the Dante AVIO uses (CRLF line endings). Writes
+// a=recvonly like the AVIO: receivers of the announcement only
+// receive. ts-refclk and mediaclk are written if set.
+std::string format_sdp(const Sdp& sdp);
+
 const char* to_string(SdpError e);
 
 } // namespace aes67

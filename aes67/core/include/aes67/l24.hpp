@@ -11,6 +11,10 @@ namespace aes67 {
 // 'src' must hold 3 * count bytes.
 void l24_to_int32(const uint8_t* src, std::size_t count, int32_t* dst);
 
+// The reverse: int32_t (only the lower 24 bits are used) to L24.
+// 'dst' must hold 3 * count bytes.
+void int32_to_l24(const int32_t* src, std::size_t count, uint8_t* dst);
+
 // Writes samples as 24-bit little endian (the WAV format).
 // 'dst' must hold 3 * count bytes.
 void int32_to_s24le(const int32_t* src, std::size_t count, uint8_t* dst);

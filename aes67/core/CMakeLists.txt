@@ -2,12 +2,14 @@
 # It must build unchanged under Zephyr later.
 add_library(aes67-core STATIC
     src/l24.cpp
+    src/ptp_mgmt.cpp
     src/rtp.cpp
     src/rtp_stats.cpp
     src/rtp_time.cpp
     src/sap.cpp
     src/sap_directory.cpp
     src/sdp.cpp
+    src/sine.cpp
     src/wav.cpp
 )
 target_include_directories(aes67-core PUBLIC include)

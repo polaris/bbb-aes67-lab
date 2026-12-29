@@ -19,6 +19,11 @@ uint64_t samples_since_epoch(PtpTime t, uint32_t sample_rate);
 // a=mediaclk:direct=<offset> in the SDP.
 uint32_t rtp_timestamp(PtpTime t, uint32_t sample_rate, uint32_t offset = 0);
 
+// PTP time of sample number 'sample' (counted from the PTP epoch),
+// rounded up to the next nanosecond. The reverse of
+// samples_since_epoch(): samples_since_epoch(sample_time(n, r), r) == n.
+PtpTime sample_time(uint64_t sample, uint32_t sample_rate);
+
 // Nanoseconds since the PTP epoch and back. Fits until the year 2554.
 uint64_t to_ns(PtpTime t);
 PtpTime from_ns(uint64_t ns);

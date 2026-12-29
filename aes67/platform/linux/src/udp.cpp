@@ -4,6 +4,9 @@
 #include <cstring>
 
 #include <arpa/inet.h>
+#include <linux/errqueue.h>
+#include <linux/net_tstamp.h>
+#include <sys/ioctl.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -126,6 +129,114 @@ int MulticastReceiver::rcvbuf() const
     socklen_t l = sizeof v;
     getsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &v, &l);
     return v;
+}
+
+bool interface_ipv4(const char* ifname, uint8_t (&bytes)[4], std::string& text,
+                    std::string& error)
+{
+    const int fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return fail(error, "socket");
+    ifreq ifr{};
+    std::strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+    const int r = ioctl(fd, SIOCGIFADDR, &ifr);
+    ::close(fd);
+    if (r != 0)
+        return fail(error, ifname);
+    const auto* sin = reinterpret_cast<const sockaddr_in*>(&ifr.ifr_addr);
+    std::memcpy(bytes, &sin->sin_addr, 4);
+    char buf[INET_ADDRSTRLEN];
+    text = inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof buf);
+    return true;
+}
+
+MulticastSender::~MulticastSender()
+{
+    if (fd_ >= 0)
+        ::close(fd_);
+}
+
+bool MulticastSender::open(const char* group, uint16_t port, const char* ifname, int ttl,
+                           int dscp, bool loop, std::string& error)
+{
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    if (inet_pton(AF_INET, group, &addr.sin_addr) != 1) {
+        error = std::string("not an IPv4 address: ") + group;
+        return false;
+    }
+    const unsigned ifindex = if_nametoindex(ifname);
+    if (ifindex == 0)
+        return fail(error, ifname);
+
+    fd_ = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd_ < 0)
+        return fail(error, "socket");
+
+    ip_mreqn mreq{};
+    mreq.imr_ifindex = static_cast<int>(ifindex);
+    if (setsockopt(fd_, IPPROTO_IP, IP_MULTICAST_IF, &mreq, sizeof mreq) != 0)
+        return fail(error, "IP_MULTICAST_IF");
+    if (setsockopt(fd_, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl) != 0)
+        return fail(error, "IP_MULTICAST_TTL");
+    const int loop_v = loop ? 1 : 0;
+    if (setsockopt(fd_, IPPROTO_IP, IP_MULTICAST_LOOP, &loop_v, sizeof loop_v) != 0)
+        return fail(error, "IP_MULTICAST_LOOP");
+    const int tos = dscp << 2; // the lower two bits are ECN
+    if (setsockopt(fd_, IPPROTO_IP, IP_TOS, &tos, sizeof tos) != 0)
+        return fail(error, "IP_TOS");
+
+    // connect() fixes the destination, send() needs no address.
+    if (connect(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0)
+        return fail(error, "connect");
+    return true;
+}
+
+bool MulticastSender::enable_tx_timestamps(std::string& error)
+{
+    const int flags = SOF_TIMESTAMPING_TX_SOFTWARE | SOF_TIMESTAMPING_SOFTWARE |
+                      SOF_TIMESTAMPING_OPT_ID | SOF_TIMESTAMPING_OPT_TSONLY;
+    if (setsockopt(fd_, SOL_SOCKET, SO_TIMESTAMPING, &flags, sizeof flags) != 0)
+        return fail(error, "SO_TIMESTAMPING");
+    return true;
+}
+
+bool MulticastSender::send(const uint8_t* data, std::size_t len)
+{
+    return ::send(fd_, data, len, 0) == static_cast<ssize_t>(len);
+}
+
+bool MulticastSender::read_tx_timestamp(uint32_t& id, PtpTime& time)
+{
+    // Kernel Documentation/networking/timestamping.rst: the timestamp
+    // comes back on the error queue, with OPT_TSONLY without the
+    // packet data.
+    alignas(cmsghdr) char control[256];
+    msghdr msg{};
+    msg.msg_control = control;
+    msg.msg_controllen = sizeof control;
+    if (recvmsg(fd_, &msg, MSG_ERRQUEUE | MSG_DONTWAIT) < 0)
+        return false;
+
+    bool have_time = false, have_id = false;
+    for (cmsghdr* c = CMSG_FIRSTHDR(&msg); c != nullptr; c = CMSG_NXTHDR(&msg, c)) {
+        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_TIMESTAMPING) {
+            scm_timestamping ts;
+            std::memcpy(&ts, CMSG_DATA(c), sizeof ts);
+            time.seconds = static_cast<uint64_t>(ts.ts[0].tv_sec); // [0] = software
+            time.nanoseconds = static_cast<uint32_t>(ts.ts[0].tv_nsec);
+            have_time = ts.ts[0].tv_sec != 0 || ts.ts[0].tv_nsec != 0;
+        } else if (c->cmsg_level == IPPROTO_IP && c->cmsg_type == IP_RECVERR) {
+            sock_extended_err err;
+            std::memcpy(&err, CMSG_DATA(c), sizeof err);
+            if (err.ee_errno == ENOMSG && err.ee_origin == SO_EE_ORIGIN_TIMESTAMPING) {
+                id = err.ee_data;
+                have_id = true;
+            }
+        }
+    }
+    return have_time && have_id;
 }
 
 } // namespace aes67::linux_platform
