@@ -636,14 +636,61 @@ ptp4l:   rms 95544 max 292115 freq +43119 +/- 111680 delay 14543 +/- 14575
 phc2sys: CLOCK_REALTIME rms 53847 max 139412 freq +45149 +/- 47847 delay 607 +/- 21
 ```
 
-Ohne Last sind es bei `ptp4l` rms 37 ns und `delay` 7,1 µs. Unter `scp` schwankt die gemessene Laufzeit zum Grandmaster um ±15 µs, und der Versatz zum Master springt bis 0,29 ms. Die Ursache: Der Datenstrom von `scp` füllt die Warteschlange des Switch-Ports zum Board (100 Mbit/s), und Sync und Delay_Resp warten darin. Die Hardware-Zeitstempel sind genau, aber die Pakete kommen unterschiedlich spät. Eine Minute nach dem Ende der Last ist `phc2sys` wieder bei rms 24 ns.
+Ohne Last sind es bei `ptp4l` rms 37 ns und `delay` 7,1 µs. Unter `scp` schwankt die gemessene Laufzeit zum Grandmaster um ±15 µs, und der Versatz zum Master springt bis 0,29 ms. Die Ursache: Der Datenstrom von `scp` belegt den Switch-Port zum Board (100 Mbit/s), und die Sync-Nachrichten kommen unterschiedlich spät an. Die Hardware-Zeitstempel sind genau, aber die Laufzeit ist nicht mehr symmetrisch. Mehr dazu im nächsten Unterabschnitt. Eine Minute nach dem Ende der Last ist `phc2sys` wieder bei rms 24 ns.
 
 Folgen:
 
 - Das Paketalter ist nur so genau wie die PTP-Synchronisation. Wer es misst, misst auch `ptp4l`.
-- Für Senden (Schritt 5) und Abspielen (Schritt 6) unter Last braucht PTP Vorrang im Switch. AES67 sieht dafür DSCP 46 (EF) für PTP und 34 (AF41) für RTP vor, und die Pakete tragen diese Werte auch (Abschnitt 2). Der SG250 muss DSCP aber auch beachten (QoS auf „trust DSCP“ und strikte Priorität für EF).
+- Vorrang im Switch hilft nur zum Teil. Der SG250 bevorzugt PTP bereits, der Rest des Fehlers liegt an der 100-Mbit/s-Leitung (nächster Unterabschnitt).
 - Einzelne Pakete mit 11 ms Alter: Bei `scp` kommt der Prozess manchmal spät dran. Für die Wiedergabe braucht es einen Puffer, der solche Ausreißer abfängt.
 - BusyBox hat kein `chrt`. Echtzeitpriorität für `ptp4l`, `phc2sys` und die Wiedergabe ist ein Kandidat für Schritt 6.
+
+### PTP unter Last und QoS im Switch
+
+Liegt der Fehler unter `scp` daran, dass der Switch PTP nicht bevorzugt? Die Einstellungen des SG250 (Abschnitt 13 der Anleitung) sagen nein:
+
+| Einstellung | Wert |
+|---|---|
+| QoS-Modus, Trust Mode | Basic, DSCP |
+| Scheduling | Strict Priority für alle 8 Queues |
+| DSCP 46 (PTPv2) und 56 (PTPv1 von Dante) | Queue 8, die höchste |
+| DSCP 34 (RTP) | Queue 7 |
+| DSCP 0 (`scp`, SAP) | Queue 2 |
+| Energy Efficient Ethernet | aus |
+
+Die Pakete tragen die Werte auch. Ein Mitschnitt zeigt PTPv2 vom AVIO und die Delay_Req des Boards mit DSCP 46, RTP mit 34 und SAP mit 0. Der AVIO sendet zusätzlich Dantes eigenes PTPv1 mit DSCP 56 (Event) und 46 (General).
+
+Am Board kommt Flusskontrolle als Ursache nicht in Frage. `ethtool eth0` zeigt 100 Mbit/s Vollduplex, `ethtool -a eth0` zeigt RX und TX aus. Das Board sendet also keine PAUSE-Rahmen, die den Port samt Queue 8 anhalten würden.
+
+Messung mit `ptp4l -m --summary_interval=0` (eine Zusammenfassung pro Sekunde), dazu `scp` mit 50 MB in Schleife vom PC zum Board:
+
+| Phase | Versatz rms | Versatz max | `delay` |
+|---|---|---|---|
+| ohne Last, 100 s | 38 ns | 113 ns | 7,08–7,12 µs |
+| mit Last, 98 s | 131 µs | 363 µs | 4,8–130 µs |
+| 30 s nach der Last | 22 µs | 150 µs | 7,0–78 µs |
+
+Der Versatz springt mit dem Beginn der Last sofort auf etwa 220 µs.
+
+Ob der Switch EF wirklich bevorzugt, zeigt ein Ping vom PC zum Board unter derselben Last, einmal mit EF (`ping -Q 0xb8`) und einmal ohne Markierung:
+
+| Ping | Mittel | Max |
+|---|---|---|
+| EF, ohne Last | 0,42 ms | 0,59 ms |
+| EF, mit Last | 0,47 ms | 1,01 ms |
+| DSCP 0, mit Last | 0,82 ms | 2,71 ms |
+
+EF bleibt nahe am Wert ohne Last, DSCP 0 wird deutlich langsamer. Die CPU des Boards bremst beide gleich, den Unterschied macht der Switch. Einschränkung: Der PC sendet aus WSL2 mit NAT, ob Windows das DSCP-Feld unverändert lässt, ist nicht geprüft. Der Unterschied spricht dafür.
+
+Warum bleibt trotzdem ein Fehler? Strict Priority wählt nur den nächsten Rahmen aus. Einen Rahmen, der schon gesendet wird, unterbricht sie nicht. Bei 100 Mbit/s dauert ein Rahmen mit 1518 Byte etwa 123 µs (1538 Byte mit Präambel und Pause × 8 bit / 100 Mbit/s). Ein Sync, der in diesem Moment ankommt, wartet so lange. Die Delay_Req in der Gegenrichtung warten nicht, dort ist die Leitung frei. `ptp4l` nimmt aber eine symmetrische Laufzeit an und hält die Asymmetrie für einen Versatz. Dass die Sprünge eher bei 220 µs als bei 123 µs liegen, ist nicht geklärt. Vermutlich steht im Ausgangsport des Switches schon ein zweiter Rahmen bereit.
+
+Was helfen würde:
+
+- Gigabit am Empfänger: Die Wartezeit pro Rahmen sinkt auf etwa 12 µs. Der BBB hat nur einen 100-Mbit/s-PHY (LAN8710A).
+- Ein Switch mit Transparent Clock (IEEE 1588), der die Verweilzeit misst und in die Nachricht schreibt. Der SG250 kann das nicht.
+- Die Leitung zum Empfänger nicht volllaufen lassen. Im Labor heißt das: kein `scp` während Messungen.
+
+363 µs sind bei 48 kHz etwa 17 Samples. Für die Wiedergabe in Schritt 6 heißt das: Der Puffer muss neben dem Netz auch diesen Uhrenfehler abdecken.
 
 ### Neustart des AVIO
 
