@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include <fcntl.h>
 #include <sched.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -50,6 +51,9 @@ constexpr uint32_t kPtimeUs = 1000;
 constexpr uint32_t kSamplesPerPacket = kRate / (1'000'000 / kPtimeUs); // 48
 constexpr uint8_t kPayloadType = 97; // dynamic, as the AVIO uses
 constexpr int kRtpDscp = 34;         // AF41 (AES67, section 8.2)
+// Socket priority 5: own traffic class and TX queue under mqprio (see
+// /etc/init.d/eth-queues). IP_TOS never yields 5 (rt_tos2priority).
+constexpr int kRtpPriority = 5;
 constexpr int kRtpTtl = 32;
 constexpr int64_t kMs = 1'000'000;
 
@@ -64,6 +68,7 @@ struct Options {
     unsigned duration_s = 0; // 0 = until Ctrl-C
     unsigned sap_interval_s = 30;
     int rt_prio = 0;
+    double trace_ms = 0; // stop ftrace at a TX timestamp this late, 0 = off
     bool loop = false;
     const char* phc_device = "/dev/ptp0";
     const char* uds = "/var/run/ptp4lro";
@@ -88,6 +93,8 @@ void usage(const char* prog)
                  "  -d  duration in seconds, 0 = until Ctrl-C (default 0)\n"
                  "  -s  SAP interval in seconds (default 30, like Dante)\n"
                  "  -r  SCHED_FIFO priority, 0 = normal scheduling (default 0)\n"
+                 "  -T  stop ftrace (tracing_on = 0) when a TX timestamp is later than\n"
+                 "      this many ms, with a mark in trace_marker (default off)\n"
                  "  -L  multicast loop: local programs (rtp-rx, sap-list) get SAP and RTP too\n"
                  "  -p  PTP hardware clock (default /dev/ptp0)\n"
                  "  -u  ptp4l management socket (default /var/run/ptp4lro)\n",
@@ -102,6 +109,24 @@ int64_t clock_ns(clockid_t clock)
 }
 
 int64_t realtime_ns() { return clock_ns(CLOCK_REALTIME); }
+
+// CLOCK_MONOTONIC time that corresponds to the CLOCK_REALTIME time 'rt'.
+// An interrupt between the two clock reads would shift the result, so
+// MONOTONIC is read between two REALTIME reads; if they are more than
+// 5 us apart, try again (measured: up to 43 us early wakeups under scp
+// without this).
+int64_t monotonic_for_realtime(int64_t rt)
+{
+    int64_t r1 = 0, m = 0, r2 = 0;
+    for (int i = 0; i < 3; ++i) {
+        r1 = realtime_ns();
+        m = clock_ns(CLOCK_MONOTONIC);
+        r2 = realtime_ns();
+        if (r2 - r1 < 5000)
+            break;
+    }
+    return m + (rt - (r1 + r2) / 2);
+}
 
 // Reports steps of CLOCK_REALTIME (phc2sys -S, settimeofday). A timerfd
 // with TFD_TIMER_CANCEL_ON_SET is armed far in the future and never
@@ -134,6 +159,38 @@ private:
     }
 
     int fd_ = -1;
+};
+
+// Stops ftrace at the first late packet, so that the ring buffer keeps
+// what happened before it. Tracing itself is set up from the shell.
+class TraceStopper {
+public:
+    bool open()
+    {
+        marker_ = ::open("/sys/kernel/tracing/trace_marker", O_WRONLY | O_CLOEXEC);
+        on_ = ::open("/sys/kernel/tracing/tracing_on", O_WRONLY | O_CLOEXEC);
+        return marker_ >= 0 && on_ >= 0;
+    }
+
+    void stop(uint32_t id, int64_t target, int64_t late)
+    {
+        if (done_)
+            return;
+        done_ = true;
+        char text[128];
+        const int len = std::snprintf(text, sizeof text,
+                                      "rtp-tx: packet %u target %lld.%09lld late %.3f ms\n", id,
+                                      static_cast<long long>(target / 1'000'000'000),
+                                      static_cast<long long>(target % 1'000'000'000),
+                                      static_cast<double>(late) / 1e6);
+        if (write(marker_, text, static_cast<std::size_t>(len)) < 0 || write(on_, "0", 1) < 0)
+            std::perror("rtp-tx: trace");
+        std::printf("%s", text);
+    }
+
+private:
+    int marker_ = -1, on_ = -1;
+    bool done_ = false;
 };
 
 // Minimum, mean and maximum, in nanoseconds.
@@ -257,7 +314,7 @@ int main(int argc, char** argv)
 {
     Options opt;
     int c;
-    while ((c = getopt(argc, argv, "i:n:a:c:f:l:d:s:r:Lp:u:h")) != -1) {
+    while ((c = getopt(argc, argv, "i:n:a:c:f:l:d:s:r:T:Lp:u:h")) != -1) {
         switch (c) {
         case 'i': opt.ifname = optarg; break;
         case 'n': opt.name = optarg; break;
@@ -268,6 +325,7 @@ int main(int argc, char** argv)
         case 'd': opt.duration_s = static_cast<unsigned>(std::strtoul(optarg, nullptr, 10)); break;
         case 's': opt.sap_interval_s = static_cast<unsigned>(std::strtoul(optarg, nullptr, 10)); break;
         case 'r': opt.rt_prio = std::atoi(optarg); break;
+        case 'T': opt.trace_ms = std::atof(optarg); break;
         case 'L': opt.loop = true; break;
         case 'p': opt.phc_device = optarg; break;
         case 'u': opt.uds = optarg; break;
@@ -365,7 +423,7 @@ int main(int argc, char** argv)
 
     linux_platform::MulticastSender rtp;
     if (!rtp.open(opt.group, opt.port, opt.ifname, kRtpTtl, kRtpDscp, opt.loop, error) ||
-        !rtp.enable_tx_timestamps(error)) {
+        !rtp.enable_tx_timestamps(error) || !rtp.set_priority(kRtpPriority, error)) {
         std::fprintf(stderr, "rtp-tx: %s\n", error.c_str());
         return 1;
     }
@@ -375,6 +433,12 @@ int main(int argc, char** argv)
     // (SCHED_FIFO 1), so an RT task waits behind the IRQ threads.
     // clock_nanosleep from an RT task gets a hard hrtimer. Steps of
     // CLOCK_REALTIME are caught by StepDetector after each wakeup.
+    TraceStopper tracer;
+    if (opt.trace_ms > 0 && !tracer.open()) {
+        std::perror("rtp-tx: /sys/kernel/tracing");
+        return 1;
+    }
+
     StepDetector steps;
     if (!steps.open()) {
         std::perror("rtp-tx: timerfd");
@@ -461,7 +525,7 @@ int main(int argc, char** argv)
 
         // Target on CLOCK_MONOTONIC: the remaining time is under 10 ms,
         // so the rate difference of the two clocks does not matter.
-        const int64_t deadline = clock_ns(CLOCK_MONOTONIC) + (target - realtime_ns());
+        const int64_t deadline = monotonic_for_realtime(target);
         if (deadline > 0) {
             timespec ts{};
             ts.tv_sec = static_cast<time_t>(deadline / 1'000'000'000);
@@ -511,6 +575,8 @@ int main(int argc, char** argv)
             tx_s.add(late);
             tx_t.add(late);
             tx_h.add(late);
+            if (opt.trace_ms > 0 && late > static_cast<int64_t>(opt.trace_ms * 1e6))
+                tracer.stop(id, target_ring[id % kRing], late);
         }
 
         n += kSamplesPerPacket;

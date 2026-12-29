@@ -5,4 +5,4 @@ COMPATIBLE_MACHINE:beaglebone-yocto = "beaglebone-yocto"
 KMACHINE:beaglebone-yocto ?= "beaglebone"
 
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
-SRC_URI += "file://cpts.cfg"
+SRC_URI += "file://cpts.cfg file://mqprio.cfg"

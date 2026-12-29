@@ -74,6 +74,10 @@ public:
     // the order of send() calls (SOF_TIMESTAMPING_OPT_ID).
     bool enable_tx_timestamps(std::string& error);
 
+    // SO_PRIORITY: selects the traffic class and so the TX queue under
+    // mqprio. Call after open(): IP_TOS overwrites the priority.
+    bool set_priority(int priority, std::string& error);
+
     bool send(const uint8_t* data, std::size_t len);
 
     // Takes one TX timestamp from the error queue without waiting.

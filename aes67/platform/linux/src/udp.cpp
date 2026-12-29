@@ -202,6 +202,13 @@ bool MulticastSender::enable_tx_timestamps(std::string& error)
     return true;
 }
 
+bool MulticastSender::set_priority(int priority, std::string& error)
+{
+    if (setsockopt(fd_, SOL_SOCKET, SO_PRIORITY, &priority, sizeof priority) != 0)
+        return fail(error, "SO_PRIORITY");
+    return true;
+}
+
 bool MulticastSender::send(const uint8_t* data, std::size_t len)
 {
     return ::send(fd_, data, len, 0) == static_cast<ssize_t>(len);

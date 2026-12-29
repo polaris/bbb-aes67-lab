@@ -782,7 +782,7 @@ Die erste Fassung von `rtp-tx` wartete deshalb mit einem `timerfd` auf `CLOCK_RE
 
 Heute trennt `rtp-tx` Warten und Erkennen:
 
-- **Warten:** `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, …)`. Der Sollzeitpunkt bleibt in `CLOCK_REALTIME` gerechnet. Vor dem Schlafen rechnet `rtp-tx` ihn in `CLOCK_MONOTONIC` um: jetzt auf MONOTONIC plus die verbleibende Zeit auf REALTIME. Die Restzeit ist kürzer als 10 ms, ein Gangunterschied der beiden Uhren spielt keine Rolle. Ein Step der Systemuhr verlängert den Schlaf so nicht.
+- **Warten:** `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, …)`. Der Sollzeitpunkt bleibt in `CLOCK_REALTIME` gerechnet. Vor dem Schlafen rechnet `rtp-tx` ihn in `CLOCK_MONOTONIC` um: jetzt auf MONOTONIC plus die verbleibende Zeit auf REALTIME. Die Restzeit ist kürzer als 10 ms, ein Gangunterschied der beiden Uhren spielt keine Rolle. Ein Step der Systemuhr verlängert den Schlaf so nicht. MONOTONIC wird zwischen zwei Lesungen von REALTIME gelesen. Liegen diese mehr als 5 µs auseinander, hat ein Interrupt dazwischen gelegen, und `rtp-tx` liest neu. Ohne diese Probe wachte `rtp-tx` unter `scp` einzelne Male bis zu 43 µs zu früh auf.
 - **Erkennen:** Ein `timerfd` mit `TFD_TIMER_CANCEL_ON_SET`, ein Jahr in die Zukunft gestellt, wird nie fällig. Nach jedem Aufwachen liest `rtp-tx` ihn nicht-blockierend. `ECANCELED` heißt: Die Uhr wurde gestellt. Danach wird der Timer neu gestellt.
 
 Nach einem Step misst `rtp-tx` den Versatz neu:
@@ -808,10 +808,10 @@ Ziel `239.255.255.255:9875`, TTL 255, DSCP 0 wie beim AVIO. Ankündigung alle 30
 
 ```
 /data/rtp-tx [-i eth0] [-n name] [-a group] [-c channels] [-f Hz] [-l dBFS]
-             [-d seconds] [-s sap-interval] [-r prio] [-L]
+             [-d seconds] [-s sap-interval] [-r prio] [-T ms] [-L]
 ```
 
-Standard: „BBB rtp-tx“, `239.69.100.1:5004`, 2 Kanäle, L24, 48 kHz, 1 ms, PT 97, DSCP 34, TTL 32. Kanal c bekommt c × f, also 440 Hz links und 880 Hz rechts bei −12 dBFS. `-r` setzt SCHED_FIFO mit der angegebenen Priorität und sperrt den Speicher (`mlockall`). `-L` schaltet `IP_MULTICAST_LOOP` ein, dann empfangen `rtp-rx` und `sap-list` auf dem Board den eigenen Strom.
+Standard: „BBB rtp-tx“, `239.69.100.1:5004`, 2 Kanäle, L24, 48 kHz, 1 ms, PT 97, DSCP 34, TTL 32. Kanal c bekommt c × f, also 440 Hz links und 880 Hz rechts bei −12 dBFS. `-r` setzt SCHED_FIFO mit der angegebenen Priorität und sperrt den Speicher (`mlockall`). `-L` schaltet `IP_MULTICAST_LOOP` ein, dann empfangen `rtp-rx` und `sap-list` auf dem Board den eigenen Strom. `-T` hält ftrace an, sobald ein TX-Zeitstempel später als die angegebene Zeit kommt, siehe „Sendeverzögerung mit ftrace“.
 
 Gegenprobe auf dem Board:
 
@@ -932,6 +932,94 @@ Folgen:
 - Ohne Priorität ist RT unter Netzlast viel schlechter: bis zu 90 ms. Die Netzverarbeitung läuft jetzt in IRQ-Threads mit SCHED_FIFO 50 und damit vor jedem normalen Prozess. Unter RT braucht ein Echtzeitprogramm eine Priorität.
 - Mit `timerfd` wacht `rtp-tx` trotz `-r 60` bis zu 2,2 ms zu spät auf, weil `ktimers/0` nur Priorität 1 hat. Hebt man `ktimers/0` an oder wartet mit `clock_nanosleep`, sinkt der späteste Wake auf 0,2–0,3 ms. `clock_nanosleep` braucht keinen Eingriff am System. `ktimers` höher zu stellen, würde alle weichen Timer aller Prozesse mit hoher Priorität ablaufen lassen.
 - Mit `clock_nanosleep` liegt der späteste Wake bei RT ohne Last und unter CPU-Last unter 0,1 ms, beim Standard-Kernel mit `timerfd` waren es 1,7 bzw. 0,35 ms.
-- Offen ist der Sendeweg unter `scp`. `rtp-tx` wacht pünktlich auf, der TX-Zeitstempel kommt aber bis zu 4,5 ms zu spät, beim Standard-Kernel waren es 1,1 ms. Vermutung, nicht geprüft: Ist die TX-Queue des Treibers voll, landet das Paket in der qdisc und wird später von einem anderen Thread verschickt, der eine niedrigere Priorität hat. Klären ließe sich das mit ftrace.
+- Unter `scp` wacht `rtp-tx` pünktlich auf, der TX-Zeitstempel kommt aber bis zu 4,5 ms zu spät, beim Standard-Kernel waren es 1,1 ms. Die Ursache klärt der nächste Abschnitt.
 - Für die 5 ms Latenz des AVIO ist auch mit RT kein Paket zu spät.
-- Ohne `-r` wachte `rtp-tx` in einem Lauf einmal 16 µs zu früh auf. Zwischen dem Lesen von MONOTONIC und REALTIME wurde es vermutlich verdrängt, und die Umrechnung stimmte nicht mehr.
+
+#### Sendeverzögerung mit ftrace
+
+Der RT-Kernel hat Event-Tracing (`CONFIG_EVENT_TRACING`) und den Function-Tracer, aber keine Histogramme und kein `trace-cmd`. Es reicht die Schnittstelle in `/sys/kernel/tracing`:
+
+```
+T=/sys/kernel/tracing
+mount -t tracefs nodev $T          # falls noch nicht eingehängt
+echo 4096 > $T/buffer_size_kb      # Ringpuffer, ältere Einträge werden überschrieben
+for e in net:net_dev_queue net:net_dev_start_xmit net:net_dev_xmit \
+         qdisc:qdisc_enqueue qdisc:qdisc_dequeue \
+         sched:sched_switch sched:sched_waking sched:sched_wakeup sched:sched_pi_setprio \
+         irq:irq_handler_entry irq:irq_handler_exit \
+         irq:softirq_raise irq:softirq_entry irq:softirq_exit napi:napi_poll; do
+  echo $e >> $T/set_event
+done
+echo 1 > $T/tracing_on
+/data/rtp-tx -r 60 -T 2 -d 60      # unter scp
+cat $T/trace
+```
+
+Mit `-T 2` schreibt `rtp-tx` beim ersten TX-Zeitstempel, der mehr als 2 ms zu spät kommt, eine Zeile nach `trace_marker` und schreibt `0` nach `tracing_on`. Im Ringpuffer steht dann, was vor dem Ausreißer geschah. RTP-Pakete erkennt man an `len=342` (14 Ethernet + 20 IP + 8 UDP + 12 RTP + 288 Audio).
+
+Der Weg des verspäteten Pakets, gekürzt:
+
+```
+rtp-tx-635       6535.401373: net_dev_queue: skbaddr=1209348d len=342
+rtp-tx-635       6535.401380: qdisc_enqueue: skbaddr=1209348d
+rtp-tx-635       6535.401435: sched_switch: rtp-tx prev_state=S ==> irq/33-4a100000
+  ... IRQ-Threads und sftp-server wechseln sich ab ...
+dropbear-630     6535.402100: qdisc_dequeue: skbaddr=1209348d
+dropbear-630     6535.402154: sched_switch: dropbear prev_state=R+ ==> rtp-tx
+  ... rtp-tx, IRQ-Threads, sftp-server, rcuc/0, ktimers/0 ...
+dropbear-630     6535.402723: net_dev_start_xmit: skbaddr=1209348d
+  ... wieder verdrängt ...
+dropbear-630     6535.403629: net_dev_xmit: skbaddr=1209348d len=342 rc=0
+rtp-tx-635       6535.404525: tracing_mark_write: rtp-tx: packet 147 ... late 2.481 ms
+```
+
+`rtp-tx` legt das Paket nur in die qdisc und schläft wieder. An den Treiber gibt es erst 2,3 ms später `dropbear` weiter, der SSH-Server, über den `scp` läuft, mit normaler Priorität.
+
+Der Grund: `eth0` hatte `mq` mit einer einzigen TX-Queue und darunter `pfifo_fast`. Eine qdisc arbeitet immer nur ein Thread ab. Wer sie nicht bekommt, legt sein Paket hinein und kehrt zurück, der Besitzer schickt es mit. `qdisc_run_begin()` versucht es nur einmal (`spin_trylock()` bzw. ein Statusbit, `include/net/sch_generic.h`). `rtp-tx` wartet also nicht, und deshalb erbt `dropbear` auch keine Priorität. Ohne RT läuft die qdisc mit gesperrten Softirqs und lässt sich nicht unterbrechen, der Besitzer ist nach wenigen µs fertig. Unter RT ist auch dieser Abschnitt unterbrechbar: Im Trace steht das Flag `b` (BH gesperrt), trotzdem folgt `sched_switch`. `dropbear` wird mitten in der qdisc verdrängt, sogar von `sftp-server` mit gleicher Priorität.
+
+#### Eigene TX-Queues
+
+Abhilfe: RTP bekommt eine eigene TX-Queue mit eigener qdisc, die `dropbear` nie besetzt. Der CPSW hat 8 TX-Kanäle (`ethtool -l eth0`), genutzt war einer. Der Treiber bildet TX-Queue i auf den DMA-Kanal 7 − i ab (`cpsw_ethtool.c`), und der CPDMA bedient die Kanäle in fester Priorität, Kanal 7 zuerst (`davinci_cpdma.c`, `CPDMA_TX_PRIO_FIXED`). `mqprio` lädt der Treiber in die Hardware (`cpsw_set_mqprio()` in `cpsw_priv.c`), Klasse 0 bekommt dabei den höchsten FIFO des Switch-Ports. Queue 0 hat also überall die höchste Priorität.
+
+Die Klasse eines Pakets ergibt sich aus der Socket-Priorität (`skb->priority`). Die setzt `SO_PRIORITY`. `IP_TOS` überschreibt sie aber mit `rt_tos2priority()` (`net/ipv4/ip_sockglue.c`), einer Tabelle aus der Zeit der alten TOS-Bits (`ip_tos2prio` in `net/ipv4/route.c`):
+
+| DSCP | IP_TOS | Priorität |
+| --- | --- | --- |
+| 0 | 0x00 | 0 |
+| 34 (RTP) | 0x88 | 2 |
+| 46 (PTP) | 0xB8 | 4 |
+
+ptp4l setzt über UDP nur `IP_TOS`, `socket_priority` in `ptp4l.conf` gilt nur für den Layer-2-Transport (`raw.c`). PTP landet also bei Priorität 4. `rtp-tx` setzt nach `IP_TOS` noch `SO_PRIORITY` 5, ein Wert, den `IP_TOS` nie erzeugt.
+
+Das Init-Skript `/etc/init.d/eth-queues` (Rezept `meta-bbb/recipes-connectivity/eth-queues`, Start S15 vor ptp4l) richtet ein:
+
+```
+ethtool -L eth0 tx 3
+tc qdisc replace dev eth0 root handle 100: mqprio num_tc 3 \
+    map 2 2 2 2 0 1 2 2 2 2 2 2 2 2 2 2 queues 1@0 1@1 1@2 hw 1
+```
+
+| Priorität | Klasse | TX-Queue | DMA-Kanal | Verkehr |
+| --- | --- | --- | --- | --- |
+| 4 | 0 | 0 | 7 | PTP |
+| 5 | 1 | 1 | 6 | RTP |
+| alle anderen | 2 | 2 | 5 | Rest, auch `dropbear` |
+
+Dazu kommen `CONFIG_NET_SCH_MQPRIO=y` (`meta-bbb/recipes-kernel/linux/files/mqprio.cfg`) und `iproute2-tc` im Image, BusyBox hat kein `tc`.
+
+Nach einem Lauf unter `scp` zeigt `tc -s qdisc show dev eth0`, dass die Trennung wirkt: Die qdisc der Klasse 1 hat genau die 60 000 RTP-Pakete verschickt, die der Klasse 0 die 97 PTP-Pakete, alles andere ging über Klasse 2.
+
+Je 60 s, RT-Kernel, `rtp-tx -r 60` mit `clock_nanosleep`:
+
+| Last | TX-Queues | wake mittel / max | tx mittel / max | tx > 0,5 ms | tx > 1 ms | tx > 2 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| `scp` | eine | 0,058 / 0,24 ms | 0,311 / 4,50 ms | 6 428 | 600 | 64 |
+| `scp` | drei | 0,059 / 0,34 ms | 0,251 / 0,62 ms | 29 | 0 | 0 |
+| keine | drei | 0,021 / 0,09 ms | 0,157 / 0,29 ms | 0 | 0 | 0 |
+| CPU | drei | 0,034 / 0,08 ms | 0,175 / 0,37 ms | 0 | 0 | 0 |
+
+Folgen:
+
+- Mit eigener Queue kommt unter `scp` kein Paket mehr als 0,62 ms nach dem Soll beim Treiber an. Mit dem Standard-Kernel und `-r 50` waren es 1,14 ms. Erst RT-Kernel, Priorität, `clock_nanosleep` und eigene Queue zusammen ergeben das.
+- Der Rest von etwa 0,1 ms gegenüber dem Lauf ohne Last bleibt. Ihn verursachen vermutlich die Hard-IRQs des Empfangs und der gemeinsame Weg durch IP und Treiber. Untersucht ist das nicht.
+- Die volle Leitung zum Board bleibt ein Problem für PTP (Abschnitt 5). Die Queues ordnen nur, was das Board sendet.

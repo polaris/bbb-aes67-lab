@@ -1,0 +1,41 @@
+#!/bin/sh
+# Separate TX queues for PTP, RTP and the rest.
+#
+# With a single TX queue every sender shares one qdisc. Only one thread
+# runs it at a time; others just enqueue. Under scp the owner is often
+# dropbear (normal priority), and on PREEMPT_RT it can be preempted
+# while it holds the qdisc, so RTP packets of rtp-tx wait for it.
+#
+# cpsw: TX queue i uses CPDMA channel 7 - i, and the CPDMA serves
+# channels in fixed priority (7 first). mqprio traffic class 0 also gets
+# the highest FIFO of the switch port. So queue 0 is the top priority.
+#
+# Socket priority -> traffic class -> TX queue:
+#   4 (IP_TOS with DSCP 46, ptp4l)   -> tc 0 -> queue 0
+#   5 (SO_PRIORITY in rtp-tx)        -> tc 1 -> queue 1
+#   everything else                  -> tc 2 -> queue 2
+
+IF=eth0
+MAP="2 2 2 2 0 1 2 2 2 2 2 2 2 2 2 2"
+
+case "$1" in
+    start)
+        ethtool -L $IF tx 3 || exit 1
+        tc qdisc replace dev $IF root handle 100: mqprio num_tc 3 \
+            map $MAP queues 1@0 1@1 1@2 hw 1
+        ;;
+    stop)
+        tc qdisc del dev $IF root 2>/dev/null
+        ethtool -L $IF tx 1
+        ;;
+    status)
+        ethtool -l $IF | tail -n 4
+        tc qdisc show dev $IF
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|status}" >&2
+        exit 1
+        ;;
+esac
+
+exit 0
