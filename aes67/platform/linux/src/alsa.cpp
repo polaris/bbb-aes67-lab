@@ -15,23 +15,49 @@ bool fail(std::string& error, const char* what, int err)
     return false;
 }
 
+// alsa-lib prints its own messages to stderr, e.g. two lines for every
+// failed open while a USB device is gone. AlsaOutput reports errors
+// itself, so these are dropped.
+void quiet_alsa_lib(const char*, int, const char*, int, const char*, ...) {}
+
 } // namespace
 
-AlsaOutput::~AlsaOutput()
+AlsaOutput::~AlsaOutput() { close(); }
+
+void AlsaOutput::close()
 {
     if (pcm_ != nullptr)
         snd_pcm_close(pcm_);
+    pcm_ = nullptr;
+}
+
+bool AlsaOutput::disconnected() const
+{
+    return snd_pcm_state(pcm_) == SND_PCM_STATE_DISCONNECTED;
 }
 
 bool AlsaOutput::open(const char* device, unsigned rate, unsigned channels, unsigned period,
                       unsigned periods, std::string& error)
 {
-    int err = snd_pcm_open(&pcm_, device, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK);
+    close();
+    snd_lib_error_set_handler(quiet_alsa_lib);
+    const int err = snd_pcm_open(&pcm_, device, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK);
     if (err < 0) {
         pcm_ = nullptr;
         return fail(error, device, err);
     }
     channels_ = channels;
+    if (!configure(rate, channels, period, periods, error)) {
+        close();
+        return false;
+    }
+    return true;
+}
+
+bool AlsaOutput::configure(unsigned rate, unsigned channels, unsigned period, unsigned periods,
+                           std::string& error)
+{
+    int err;
 
     snd_pcm_hw_params_t* hw;
     snd_pcm_hw_params_alloca(&hw);

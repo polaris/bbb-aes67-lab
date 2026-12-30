@@ -50,6 +50,9 @@ void test_gap_is_silence()
     make(p, 8, 1);
     b.write(0, p, 8);
     b.write(16, p, 8); // frames 8..15 missing
+    CHECK_EQ(b.valid_frames(8), 8u);
+    CHECK_EQ(b.valid_frames(16), 8u);
+    CHECK_EQ(b.valid_frames(24), 16u);
     int32_t out[24 * kCh];
     CHECK_EQ(b.read(out, 24), 16u);
     CHECK_EQ(out[8 * kCh], 0);

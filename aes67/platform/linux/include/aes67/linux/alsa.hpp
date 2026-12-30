@@ -26,6 +26,12 @@ public:
     bool open(const char* device, unsigned rate, unsigned channels, unsigned period,
               unsigned periods, std::string& error);
 
+    void close();
+    bool is_open() const { return pcm_ != nullptr; }
+
+    // True if the device is gone (USB disconnect). Only close() helps.
+    bool disconnected() const;
+
     // Writes 'frames' frames. Returns the number written, or a negative
     // errno (-EPIPE: underrun, the stream stopped).
     long write(const int16_t* data, unsigned long frames);
@@ -60,6 +66,9 @@ public:
     unsigned channels() const { return channels_; }
 
 private:
+    bool configure(unsigned rate, unsigned channels, unsigned period, unsigned periods,
+                   std::string& error);
+
     snd_pcm_t* pcm_ = nullptr;
     unsigned long period_ = 0;
     unsigned long buffer_ = 0;

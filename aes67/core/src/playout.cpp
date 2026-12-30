@@ -101,6 +101,14 @@ void PlayoutBuffer::shift(int32_t frames)
     }
 }
 
+uint32_t PlayoutBuffer::valid_frames(uint32_t frames) const
+{
+    uint32_t n = 0;
+    for (uint32_t f = 0; f < frames && f < capacity_; ++f)
+        n += valid_[index(read_ts_ + f)];
+    return n;
+}
+
 int32_t PlayoutBuffer::fill() const
 {
     if (!has_data_)

@@ -58,6 +58,17 @@ constexpr uint32_t kBufferFrames = 8192;
 constexpr unsigned kMaxPeriod = 1024;
 // No period written for this long: the output is stuck.
 constexpr uint64_t kStallMs = 100;
+// Warm-up ends when the ALSA delay has not grown for this many periods.
+constexpr unsigned kStablePeriods = 8;
+// The drift controller follows slow drift. It sees at most this error
+// (seconds), and seconds with a resync, a warm-up or a lost device do
+// not reach it at all: large errors are the job of the resync. Without
+// this a disturbance once per second ran the ratio up to +500 ppm, and
+// afterwards the read position overtook the stream data.
+constexpr double kControlErrorLimit = 0.5e-3;
+// Next period not complete in the buffer while the read position is
+// ahead of the target, this many periods in a row: jump to the target.
+constexpr unsigned kAheadPeriods = 10;
 
 struct Options {
     const char* ifname = "eth0";
@@ -257,23 +268,33 @@ int main(int argc, char** argv)
         return rtp_timestamp(from_ns(static_cast<uint64_t>(t)), rate, media_offset);
     };
 
-    // Start: fill the ALSA buffer with silence (this starts playback),
-    // then put the read position on the target.
-    uint64_t resyncs = 0;
-    auto start_output = [&]() {
+    // (Re)start of the output: fill ALSA with silence, which starts
+    // playback, then warm up. During warm-up the output stays silent and
+    // the read position is put on the target every period, while the
+    // resampler already gets the stream. snd-usb-audio fills its USB
+    // queue during the first periods, so the delay grows; a read
+    // position set right at the start would be off by that much. The
+    // output switches to the stream once the delay has stopped growing
+    // and the next period is complete in the buffer.
+    uint64_t resyncs = 0, starts = 0;
+    bool warmup = true;
+    unsigned warm_periods = 0, stable = 0;
+    long max_delay = 0;
+    std::string warm_log; // delays seen during warm-up, for the start message
+    auto begin_warmup = [&]() {
         if (!out.fill_silence(error)) {
             std::fprintf(stderr, "rtp-play: %s\n", error.c_str());
             return false;
         }
-        long d = 0;
-        out.delay(d);
-        // The resampler output lags its input by lag() frames.
-        const uint32_t lag = static_cast<uint32_t>(resampler.lag() + 0.5);
-        buffer.shift(static_cast<int32_t>(target_ts(d) + lag - buffer.read_ts()));
+        warmup = true;
+        warm_periods = 0;
+        stable = 0;
+        max_delay = 0;
+        warm_log.clear();
         return true;
     };
     buffer.reset(0);
-    if (!start_output())
+    if (!begin_warmup())
         return 1;
 
     // Per-second and total counters.
@@ -282,6 +303,8 @@ int main(int argc, char** argv)
     Stats err_s, delay_s, fill_s, err_t;
     double err_sum_s = 0; // error of this second, for the controller
     uint64_t err_count = 0;
+    unsigned ahead = 0;   // periods with the read position ahead of the data
+    bool disturbed = false; // this second had a resync, warm-up or lost device
 
     uint8_t pkt[2048];
     int32_t samples[kMaxFrames * kMaxChannels];
@@ -294,13 +317,28 @@ int main(int argc, char** argv)
     pollfd fds[8];
     fds[0].fd = rx.fd();
     fds[0].events = POLLIN;
-    const int alsa_fds = out.poll_descriptors(fds + 1, 7);
+    int alsa_fds = out.poll_descriptors(fds + 1, 7);
 
     const uint64_t start = linux_platform::monotonic_ms();
     uint64_t next_report = start + 1000;
     uint64_t last_write = start; // last period handed to ALSA
     unsigned spins = 0;          // ALSA ready but nothing written, in a row
     uint64_t stalls = 0;
+
+    // Device lost (USB disconnect, e.g. after VBUS dropped): close it
+    // and try to open it again once per second. Packets are still
+    // received; after reopening the output warms up again.
+    bool device_lost = false;
+    uint64_t lost_since = 0, next_reopen = 0, reopens = 0;
+    auto lose_device = [&](const std::string& why) {
+        std::printf("ALSA device lost (%s), reopening every second\n", why.c_str());
+        out.close();
+        alsa_fds = 0;
+        device_lost = true;
+        warmup = true; // the read position stands still: do not count dropped packets
+        lost_since = linux_platform::monotonic_ms();
+        next_reopen = lost_since + 1000;
+    };
 
     while (!g_stop) {
         if (poll(fds, static_cast<nfds_t>(1 + alsa_fds), 100) < 0 && errno != EINTR) {
@@ -334,26 +372,29 @@ int main(int argc, char** argv)
                                                                     : opt.first_channel;
                     picked[f * kOutChannels + k] = samples[f * ch + src];
                 }
-            switch (buffer.write(p.timestamp, picked, frames)) {
-            case PlayoutBuffer::WriteResult::Ok: break;
-            case PlayoutBuffer::WriteResult::Partial: ++partial; break;
-            case PlayoutBuffer::WriteResult::Late: ++late; break;
-            case PlayoutBuffer::WriteResult::TooEarly: ++too_early; break;
+            // During warm-up the read position jumps to the target, so
+            // old packets from the socket queue are expected to be late.
+            const PlayoutBuffer::WriteResult wr = buffer.write(p.timestamp, picked, frames);
+            if (!warmup) {
+                switch (wr) {
+                case PlayoutBuffer::WriteResult::Ok: break;
+                case PlayoutBuffer::WriteResult::Partial: ++partial; break;
+                case PlayoutBuffer::WriteResult::Late: ++late; break;
+                case PlayoutBuffer::WriteResult::TooEarly: ++too_early; break;
+                }
             }
         }
 
         // Output: one period whenever ALSA has room for it.
         bool wrote = false;
-        const bool alsa_ready = out.writable(fds + 1, alsa_fds);
+        const bool alsa_ready = !device_lost && out.writable(fds + 1, alsa_fds);
         if (alsa_ready) {
             for (;;) {
                 const long a = out.avail();
                 if (a < 0) {
                     ++xruns;
-                    if (!out.recover(static_cast<int>(a), error) || !start_output()) {
-                        std::fprintf(stderr, "rtp-play: %s\n", error.c_str());
-                        g_stop = 1;
-                    }
+                    if (!out.recover(static_cast<int>(a), error) || !begin_warmup())
+                        lose_device(error);
                     break;
                 }
                 if (static_cast<unsigned long>(a) < period)
@@ -361,35 +402,81 @@ int main(int argc, char** argv)
 
                 long d = 0;
                 out.delay(d);
-                // Input position of the next output frame minus target.
-                const double err = static_cast<int32_t>(buffer.read_ts() - target_ts(d)) -
-                                   resampler.lag();
-                if (err > resync_frames || err < -resync_frames) {
-                    ++resyncs;
-                    std::printf("resync: error %.3f ms\n", 1000.0 * err / rate);
-                    buffer.shift(-static_cast<int32_t>(err + (err < 0 ? -0.5 : 0.5)));
-                }
-                err_s.add(1000.0 * err / rate);
-                err_t.add(1000.0 * err / rate);
-                err_sum_s += err / rate;
-                ++err_count;
-                delay_s.add(1000.0 * static_cast<double>(d) / rate);
-                fill_s.add(1000.0 * buffer.fill() / rate);
-
                 const uint32_t n_in = resampler.input_needed(static_cast<uint32_t>(period), step);
+                // Input position of the next output frame minus target.
+                double err = static_cast<int32_t>(buffer.read_ts() - target_ts(d)) -
+                             resampler.lag();
+                if (warmup) {
+                    buffer.shift(-static_cast<int32_t>(err + (err < 0 ? -0.5 : 0.5)));
+                    ++warm_periods;
+                    if (d > max_delay) {
+                        max_delay = d;
+                        stable = 0;
+                    } else {
+                        ++stable;
+                    }
+                    if (warm_periods <= 16) {
+                        char t[16];
+                        std::snprintf(t, sizeof t, " %.1f", 1000.0 * static_cast<double>(d) / rate);
+                        warm_log += t;
+                    }
+                    if (stable >= kStablePeriods && buffer.valid_frames(n_in) == n_in) {
+                        warmup = false;
+                        ++starts;
+                        std::printf("output started after %u periods, delay%s%s ms\n",
+                                    warm_periods, warm_log.c_str(),
+                                    warm_periods > 16 ? " ..." : "");
+                    } else if (warm_periods == 2000) {
+                        std::printf("still warming up after 2000 periods: no stream data at the "
+                                    "read position (stream missing or latency too small?)\n");
+                    }
+                }
+                // After a jump to the target only the remaining error goes
+                // to the controller, not the jump.
+                double err_control = err;
+                if (!warmup) {
+                    // Ahead of the target and the next period is not
+                    // complete: the output plays (partly) silence while the
+                    // packets arrive in time for the target.
+                    const bool data_behind = buffer.valid_frames(n_in) < n_in &&
+                                             err > 0.5e-3 * rate;
+                    ahead = data_behind ? ahead + 1 : 0;
+                    if (err > resync_frames || err < -resync_frames || ahead >= kAheadPeriods) {
+                        ++resyncs;
+                        std::printf("resync: error %.3f ms%s\n", 1000.0 * err / rate,
+                                    ahead >= kAheadPeriods ? ", read position ahead of the data"
+                                                           : "");
+                        const int32_t jump = static_cast<int32_t>(err + (err < 0 ? -0.5 : 0.5));
+                        buffer.shift(-jump);
+                        err_control = err - jump;
+                        ahead = 0;
+                        disturbed = true;
+                    }
+                }
+                if (!warmup) {
+                    err_s.add(1000.0 * err / rate);
+                    err_t.add(1000.0 * err / rate);
+                    err_sum_s += err_control / rate;
+                    ++err_count;
+                    delay_s.add(1000.0 * static_cast<double>(d) / rate);
+                    fill_s.add(1000.0 * buffer.fill() / rate);
+                }
+
                 const uint32_t filled = buffer.read(in_buf, n_in);
                 resampler.process(in_buf, n_in, period_buf, static_cast<uint32_t>(period), step);
-                frames_played += period;
-                frames_silent += n_in - filled;
-                int32_to_s16(period_buf, period * kOutChannels, pcm);
+                if (warmup) {
+                    std::memset(pcm, 0, sizeof(int16_t) * period * kOutChannels);
+                } else {
+                    frames_played += period;
+                    frames_silent += n_in - filled;
+                    int32_to_s16(period_buf, period * kOutChannels, pcm);
+                }
                 const long w = out.write(pcm, period);
                 wrote = true;
                 if (w < 0) {
                     ++xruns;
-                    if (!out.recover(static_cast<int>(w), error) || !start_output()) {
-                        std::fprintf(stderr, "rtp-play: %s\n", error.c_str());
-                        g_stop = 1;
-                    }
+                    if (!out.recover(static_cast<int>(w), error) || !begin_warmup())
+                        lose_device(error);
                     break;
                 }
             }
@@ -409,27 +496,52 @@ int main(int argc, char** argv)
         } else if (alsa_ready && ++spins > 10) {
             usleep(1000);
         }
-        if (now - last_write > kStallMs) {
+        if (!device_lost && now - last_write > kStallMs) {
             ++stalls;
-            std::printf("ALSA stalled for %llu ms, state %s, avail %ld: restarting\n",
+            std::printf("ALSA stalled for %llu ms, state %s, avail %ld\n",
                         static_cast<unsigned long long>(now - last_write), out.state_name(),
                         out.avail());
-            if (!out.restart(error) || !start_output()) {
-                std::fprintf(stderr, "rtp-play: %s\n", error.c_str());
-                break;
-            }
+            if (out.disconnected())
+                lose_device("disconnected");
+            else if (!out.restart(error) || !begin_warmup())
+                lose_device(error);
             last_write = now;
             spins = 0;
+        }
+        if (device_lost && now >= next_reopen) {
+            if (out.open(opt.device, rate, kOutChannels, opt.period, opt.periods, error) &&
+                out.period_frames() == period) {
+                alsa_fds = out.poll_descriptors(fds + 1, 7);
+                device_lost = false;
+                ++reopens;
+                std::printf("ALSA device back after %llu ms\n",
+                            static_cast<unsigned long long>(now - lost_since));
+                if (!begin_warmup())
+                    lose_device(error);
+                last_write = now;
+                spins = 0;
+            } else {
+                out.close();
+                next_reopen = now + 1000;
+            }
         }
 
         if (now >= next_report) {
             measure_offset();
-            if (opt.time_constant_s > 0 && err_count > 0) {
-                const double u = control.update(err_sum_s / static_cast<double>(err_count), 1.0);
+            if (warmup || device_lost)
+                disturbed = true;
+            if (opt.time_constant_s > 0 && err_count > 0 && !disturbed) {
+                double e = err_sum_s / static_cast<double>(err_count);
+                if (e > kControlErrorLimit)
+                    e = kControlErrorLimit;
+                if (e < -kControlErrorLimit)
+                    e = -kControlErrorLimit;
+                const double u = control.update(e, 1.0);
                 step = Resampler::step_from_ratio(1.0 + u);
             }
             err_sum_s = 0;
             err_count = 0;
+            disturbed = false;
             std::printf("[%4llu s] pkts %llu late %llu early %llu silent %llu xruns %llu "
                         "err %.3f/%.3f/%.3f delay %.2f/%.2f fill %.2f/%.2f ms ratio %+.2f ppm\n",
                         static_cast<unsigned long long>((now - start) / 1000),
@@ -450,8 +562,8 @@ int main(int argc, char** argv)
     }
 
     std::printf("done: %llu packets, %llu late, %llu partly late, %llu too early, %llu wrong PT, "
-                "%llu bad, %llu frames played, %llu silent, %llu xruns, %llu stalls, %llu resyncs, "
-                "err min/mean/max %.3f/%.3f/%.3f ms\n",
+                "%llu bad, %llu frames played, %llu silent, %llu xruns, %llu stalls, %llu reopens, "
+                "%llu starts, %llu resyncs, err min/mean/max %.3f/%.3f/%.3f ms\n",
                 static_cast<unsigned long long>(packets), static_cast<unsigned long long>(late),
                 static_cast<unsigned long long>(partial),
                 static_cast<unsigned long long>(too_early),
@@ -459,6 +571,7 @@ int main(int argc, char** argv)
                 static_cast<unsigned long long>(frames_played),
                 static_cast<unsigned long long>(frames_silent),
                 static_cast<unsigned long long>(xruns), static_cast<unsigned long long>(stalls),
+                static_cast<unsigned long long>(reopens), static_cast<unsigned long long>(starts),
                 static_cast<unsigned long long>(resyncs), err_t.min, err_t.mean(), err_t.max);
     return 0;
 }

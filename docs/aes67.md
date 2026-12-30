@@ -1076,7 +1076,7 @@ Gegenprobe der Abtastrate: 30, 60 und 120 s Stille mit `aplay -D hw:CODEC` dauer
 - **Plattform:** `AlsaOutput` (`alsa.hpp`) öffnet `hw:CODEC` direkt, ohne Plug-Schicht und ohne Wandlung der Rate, 16 Bit, nicht blockierend. Es steckt in einer eigenen Bibliothek `aes67-alsa`, damit nur Abspieler an `libasound` hängen. Den SAP/SDP-Teil von `rtp-rx` gibt es jetzt als `stream_source.hpp` für beide Programme.
 - **App:** Eine Schleife mit `poll()` auf dem RTP-Socket und den Deskriptoren von ALSA. Pakete landen im Puffer, und sobald ALSA Platz für eine Periode hat, geht eine Periode hinaus.
 
-Die Zeitrechnung: `snd_pcm_delay` sagt, wie viele Frames noch vor dem nächsten geschriebenen Frame liegen (d). Der nächste Frame erreicht den Ausgang also zur PTP-Zeit „jetzt + d / Rate“. Bei fester Latenz L muss er das Sample der PTP-Zeit „jetzt + d / Rate − L“ sein. Dessen RTP-Zeitstempel (`a=mediaclk:direct`) ist das Ziel. `rtp-play` misst für jede Periode `err` = Leseposition − Ziel. Beim Start füllt es den ALSA-Puffer mit Stille, das startet die Wiedergabe, und setzt die Leseposition auf das Ziel. Liegt `err` über der Resync-Grenze, springt die Leseposition zurück aufs Ziel.
+Die Zeitrechnung: `snd_pcm_delay` sagt, wie viele Frames noch vor dem nächsten geschriebenen Frame liegen (d). Der nächste Frame erreicht den Ausgang also zur PTP-Zeit „jetzt + d / Rate“. Bei fester Latenz L muss er das Sample der PTP-Zeit „jetzt + d / Rate − L“ sein. Dessen RTP-Zeitstempel (`a=mediaclk:direct`) ist das Ziel. `rtp-play` misst für jede Periode `err` = Leseposition − Ziel. Beim Start füllt es den ALSA-Puffer mit Stille, das startet die Wiedergabe, und schaltet nach einer Anlaufphase auf den Strom um (siehe „Sauberer Start“). Liegt `err` über der Resync-Grenze, springt die Leseposition zurück aufs Ziel. Verschwindet das Gerät, öffnet `rtp-play` es jede Sekunde neu (siehe „Gerät verloren“).
 
 ```
 /data/rtp-play [-i eth0] [-n name | -f file.sdp] [-D hw:CODEC] [-l ms] [-c first]
@@ -1097,7 +1097,9 @@ Je 15 s mit `rtp-tx -L` als Quelle auf dem Board:
 | alle normal | −0,8 / 0,9 / 1,4 ms, aber 7 872 Frames Stille |
 | `rtp-tx` 60, `rtp-play` 70, musb-IRQ 80 | 0,06 / 0,49 / 0,83 ms |
 
-Das Init-Skript `/etc/init.d/irq-prio` (Rezept `meta-bbb/recipes-core/irq-prio`, Start S16) setzt den Thread auf FIFO 80. Damit gilt: USB-Host 80 > `rtp-play` 70 > `rtp-tx` 60 > übrige IRQ-Threads 50 > ptp4l, phc2sys 40. `/etc/init.d/irq-prio status` zeigt die Prioritäten aller IRQ-Threads.
+Zum Weg gehört noch ein zweiter Interrupt. Der USB-Teil des AM335x überträgt die Daten mit einem eigenen DMA-Controller (CPPI 4.1), und auch jedes USB-Paket schließt über dessen Interrupt ab. `/proc/interrupts` zählte für `47400000.dma-controller` 529 521 Interrupts, für `musb-hdrc.1` 530 162. Die Abschlussfunktion von `snd-usb-audio` (`snd_complete_urb`) läuft im musb-Thread, einmal pro Millisekunde. Das zeigt der Function-Tracer mit `set_ftrace_filter`.
+
+Das Init-Skript `/etc/init.d/irq-prio` (Rezept `meta-bbb/recipes-core/irq-prio`, Start S16) setzt beide Threads auf FIFO 80. Damit gilt: USB-Host und USB-DMA 80 > `rtp-play` 70 > `rtp-tx` 60 > übrige IRQ-Threads 50 > ptp4l, phc2sys 40. `/etc/init.d/irq-prio status` zeigt die Prioritäten aller IRQ-Threads. Warum der DMA-Thread dazugehört, zeigt „Last und Prioritäten“.
 
 ### Drift ohne Ausgleich
 
@@ -1126,13 +1128,19 @@ Größter Fehler eines Sinus mit −6 dBFS, schlechtester Bruchteil eingeschloss
 | --- | --- | --- | --- | --- |
 | Fehler | −94,9 dBFS | −52,0 dBFS | −30,5 dBFS | −18,1 dBFS |
 
-Zu hohen Frequenzen hin wird die kubische Interpolation deutlich schlechter. Der Fehler ist im Wesentlichen eine Dämpfung der Höhen, die mit dem Bruchteil schwankt. Bei 43 ppm wandert der Bruchteil einmal in etwa 0,5 s durch, die Höhen schwanken also mit etwa 2 Hz. Gehört habe ich das mit Sprache nicht. Besser wäre ein Polyphasen-FIR mit gefenstertem Sinc, das kostet mehr Rechenzeit und eine Tabelle.
+Zu hohen Frequenzen hin wird die kubische Interpolation deutlich schlechter. Nachgerechnet ist der Fehler eine reine Dämpfung, ohne Phasenfehler, am größten beim Bruchteil 0,5 (Frequenzgang der vier Gewichte gegen eine ideale Verzögerung):
+
+| Frequenz | 5 kHz | 10 kHz | 15 kHz | 20 kHz |
+| --- | --- | --- | --- | --- |
+| Dämpfung beim Bruchteil 0,5 | 0,02 dB | 0,53 dB | 2,53 dB | 8,41 dB |
+
+Beim Bruchteil 0 ist die Dämpfung null. Bei 43 ppm wandert der Bruchteil einmal in etwa 0,5 s durch, die Höhen schwanken also langsam um diese Werte. Gehört habe ich das mit Sprache nicht. Besser wäre ein Polyphasen-FIR mit gefenstertem Sinc, das kostet mehr Rechenzeit und eine Tabelle.
 
 **Regler.** `err` in Sekunden ändert sich mit de/dt = δ + u. Dabei ist δ der Taktunterschied (hier +43 ppm) und u = Schrittweite − 1. Ein PI-Regler setzt u = −(kp · e + ki · ∫e). Abgeleitet ergibt das e″ + kp · e′ + ki · e = 0, also ω = √ki und ζ = kp / (2√ki). Gewählt sind T = 1/ω = 10 s und ζ = 0,7, also ki = 0,01 s⁻² und kp = 0,14 s⁻¹. u ist auf ±500 ppm begrenzt. Eine Periode von 48 Frames braucht damit höchstens 49 Eingangsframes. Der Regler bekommt einmal pro Sekunde das Mittel von `err`. In der Simulation (`test_controller_converges`) erreicht `err` beim Einschwingen höchstens 0,20 ms, nach 120 s ist u = −43,01 ppm.
 
 ### Prüfung über eine Stunde
 
-AVIO-Strom, `rtp-play -r 70 -l 10 -d 3600`, Regler an:
+AVIO-Strom, `rtp-play -r 70 -l 10 -d 3600`, Regler an, noch ohne Anlaufphase und ohne die Änderungen weiter unten:
 
 | Größe | Wert |
 | --- | --- |
@@ -1148,6 +1156,95 @@ ptp4l meldete am Ende `freq` +42 843 bis +42 876 ppb. Der Regler bildet also den
 Die einzelnen Werte von `err` je Periode bis −0,76 ms sind vermutlich Messrauschen: `snd-usb-audio` schätzt die Verzögerung in ganzen USB-Rahmen (`frame_diff * rate / 1000` in `snd_usb_pcm_delay()`, `sound/usb/pcm.c`), also mit einer Auflösung von 1 ms. Das Mittel je Sekunde bleibt davon unberührt.
 
 Abgehört: Ton sauber, keine Aussetzer.
+
+### Sauberer Start
+
+Die erste Fassung setzte die Leseposition gleich nach dem Start der Wiedergabe. Je nach Lauf gab es danach einige verspätete Pakete (21 im Lauf über eine Stunde) oder Stille am Anfang (914 Frames, also 19 ms). Der Grund: `snd-usb-audio` füllt seine USB-Warteschlange erst in den ersten Perioden. `snd_pcm_delay` wächst dabei in etwa sechs Perioden von 2 bis 3 ms auf 7 ms und bleibt dann dort:
+
+```
+output started after 14 periods, delay 3.0 4.0 5.0 5.0 6.0 7.0 7.0 7.0 7.0 7.0 7.0 7.0 7.0 7.0 ms
+```
+
+Eine Leseposition, die mit 3 ms gesetzt wird, liegt also um bis zu 4 ms falsch.
+
+Jetzt läuft `rtp-play` zuerst in einer Anlaufphase. Die Ausgabe ist still, die Leseposition wird in jeder Periode aufs Ziel gesetzt, und der Resampler bekommt schon den Strom, damit seine Vorgeschichte stimmt. Umgeschaltet wird, wenn `snd_pcm_delay` acht Perioden lang nicht mehr gewachsen ist und die nächste Periode vollständig im Puffer liegt (`PlayoutBuffer::valid_frames()`). In der Anlaufphase zählen verspätete Pakete nicht, denn alte Pakete aus der Socket-Warteschlange sind dort zu erwarten. Dieselbe Anlaufphase folgt auf jeden Underrun, Stillstand oder Geräteverlust.
+
+Sechs Starts hintereinander, je 6 s:
+
+| Starts | Anlauf | verspätet | Stille | err in Sekunde 1 |
+| --- | --- | --- | --- | --- |
+| 1 bis 6 | 14 bis 15 Perioden | 0 | 0 | −0,13 bis +0,10 ms |
+
+Danach steigt `err` noch auf etwa 0,2 ms, bis der Regler die 43 ppm gelernt hat. Das ist das Einschwingen aus der Simulation.
+
+### Stromversorgung und VBUS
+
+Bei einem Lasttest blieb ALSA erneut stehen, diesmal mit Kernel-Meldungen:
+
+```
+musb-hdrc musb-hdrc.1: VBUS_ERROR in a_host (89, <AValid), retry #1, port1 00000107
+WARNING: ... at drivers/usb/musb/musb_host.c:114 musb_h_tx_flush_fifo+0x11c/0x120
+musb-hdrc musb-hdrc.1: Could not flush host TX10 fifo: csr: 2003
+  ... snd_pcm_drop ... sys_ioctl   (Comm: rtp-play)
+usb 1-1: USB disconnect, device number 2
+usb 1-1: new full-speed USB device number 3 using musb-hdrc
+```
+
+Die 5 V (VBUS) an der USB-Host-Buchse waren unter die Gültigkeitsschwelle gefallen, etwa 15 s nachdem `dd` ins RAM die CPU voll ausgelastet hatte. Der Adapter meldete sich ab und wieder an. Der Treiber beschreibt `VBUS_ERROR` als Spannungseinbruch unter 4,4 V durch Stromspitzen und nennt als Abhilfe Geräte mit eigener Stromversorgung (`musb_handle_intr_vbuserr()` in `drivers/usb/musb/musb_core.c`). `rtp-play` blieb dabei mehrere Sekunden in `snd_pcm_drop` hängen. Beim Abbruch versucht `musb_h_tx_flush_fifo()` bis zu 1000-mal mit `mdelay(1)`, den FIFO zu leeren, und wartet damit aktiv bis zu 1 s pro Versuch. Ein FIXME-Kommentar dort beschreibt das Problem für das Abziehen eines Geräts am AM335x. Nach einem weiteren Anmeldeversuch markierte der Kernel den Port als überlastet (`retry #3, port1 0008010f`, Bit 0x0008), und der Adapter ließ sich bis zum Neustart nicht mehr einrichten (`can't set config #1, error -110`).
+
+Woher der BBB versorgt wird, steht im PMIC (TPS65217, I2C-Bus 0, Adresse 0x24). Den Treiber für die Stromquelle hat der Kernel nicht, und BusyBox hat kein `i2cget`. Ein kleines Leseprogramm über `/dev/i2c-0` (`I2C_RDWR`) zeigte:
+
+| Register | vorher | nachher |
+| --- | --- | --- |
+| STATUS (0x0A) | 0x84: `ACPWR=0 USBPWR=1` | 0x88: `ACPWR=1 USBPWR=0` |
+| PPATH (0x01) | 0x3f: `IUSB=1800 mA`, `IAC=2500 mA` | gleich |
+
+Der BBB hing am Mini-USB, versorgt von einem Port eines USB-Hubs. Der PMIC selbst begrenzt dort nicht auf 500 mA. Die Grenze setzten der Hub-Port und das dünne Kabel, über die das ganze Board und zusätzlich der UCA202 liefen. Abhilfe: ein Netzteil mit 5 V und 1,2 A an der Hohlbuchse P1. Seitdem gab es keinen `VBUS_ERROR` mehr, auch nicht unter voller CPU-Last (nächster Abschnitt). Den DT 770 PRO (250 Ω) am Ausgang kann man dabei vernachlässigen: Für 1 mW braucht er 0,5 V und 2 mA.
+
+### Last und Prioritäten
+
+Je 60 s Last während der Wiedergabe, Versorgung über die Hohlbuchse, musb auf FIFO 80, der USB-DMA noch auf 50:
+
+| Phase | Last | Resyncs | Stille | Mittel von `err` je Sekunde |
+| --- | --- | --- | --- | --- |
+| A | keine | 0 | 0 | −0,04 … +0,05 ms |
+| B | `dd` auf die eMMC (`/data`) mit `sync` | 0 | 0 | −0,08 … +0,05 ms |
+| C | `dd` ins RAM (`/tmp`), volle CPU | 0 | 0 | −0,11 … +0,06 ms |
+| D | Logger (`dmesg -c >> /data/…; sync; sleep 1`), normale Priorität | 0 | 0 | −0,04 … +0,02 ms |
+| E | derselbe Logger mit FIFO 60 | jede Sekunde, −32 bis −35 ms | ja | bis −9,3 ms |
+
+Schreiben auf die eMMC und volle CPU stören also nicht. Der Logger stört nur mit FIFO 60. Ein Trace von `sched_switch` über drei Durchläufe zeigt seinen Bedarf: zusammen etwa 24 ms pro Durchlauf, davon 22 ms in der Shell (`sh`, mit `fork` und `exec` der Kinder), 1,5 ms in `sync`, am Stück bis 7,2 ms. Mit FIFO 60 liegt er über allen IRQ-Threads (50). Solange er rechnet, laufen weder der USB-DMA noch der Netzempfang. Mit normaler Priorität verdrängen die IRQ-Threads ihn.
+
+Mit dem USB-DMA auf FIFO 80 verschwanden die Resyncs. Dann zeigte sich dieselbe Ursache beim Netz: Einmal pro Sekunde kamen etwa 55 Pakete zu spät (`fill` bis −42 ms), weil der Logger die IRQ-Threads des Netzwerk-Controllers verdrängte. Die Regel daraus: Ein Prozess oberhalb der IRQ-Threads darf nie länger am Stück rechnen. Unter RT legt er sonst alles lahm, was an Interrupts hängt.
+
+Die ersten Beobachtungen mit dem Logger (FIFO 90 und 60) gingen also auf zwei Ursachen zurück: die knappe Versorgung und die Priorität des Loggers. Die Vermutung, das Schreiben auf die eMMC störe, war falsch.
+
+### Regler bei Störungen
+
+Phase E brachte einen Fehler im Regler ans Licht. Die großen negativen Fehler vor jedem Resync gingen ins Integral, und `ratio` lief auf +500 ppm. Nach der Störung verbrauchte `rtp-play` deshalb zu viel vom Strom, und die Leseposition überholte die Daten. `err` blieb mit etwa +2,6 ms unter der Resync-Grenze von 10 ms, obwohl die Reserve auf dieser Seite nur etwa 1,8 ms beträgt. Die Folge waren 14 s fast nur Stille.
+
+Drei Änderungen:
+
+- Eine Sekunde mit Resync, Anlaufphase oder Geräteverlust geht gar nicht in den Regler. Gestörte Sekunden sagen nichts über die langsame Drift.
+- Das Mittel je Sekunde wird für den Regler auf ±0,5 ms begrenzt. Für große Fehler ist der Resync da.
+- Sicherheitsnetz: Liegt die nächste Periode zehn Perioden lang nicht vollständig im Puffer, während die Leseposition mehr als 0,5 ms vor dem Ziel liegt, springt sie aufs Ziel.
+
+Gegenprobe mit derselben Störung, absichtlich herbeigeführt (USB-DMA auf 50, Logger mit FIFO 60 für 60 s): `ratio` stieg während der Störung nur bis +49 ppm, vorher bis +331 ppm. Nach dem Ende der Störung gab es keine Stille mehr, und `ratio` war nach etwa 30 s wieder bei −42 ppm.
+
+### Gerät verloren
+
+Ist das Gerät weg (ALSA-Zustand `DISCONNECTED`) oder scheitert die Wiederherstellung nach einem Underrun oder Stillstand, schließt `rtp-play` das Gerät und versucht jede Sekunde, es neu zu öffnen. Pakete nimmt es weiter an. Ist das Gerät zurück, folgt die Anlaufphase. Die eigenen Meldungen von alsa-lib bei jedem Versuch schaltet `AlsaOutput` mit `snd_lib_error_set_handler()` ab, es meldet Fehler selbst.
+
+Probe: den Adapter während der Wiedergabe vom Treiber trennen und wieder anbinden (`echo 1-1 > /sys/bus/usb/drivers/usb/unbind`, 4 s später `bind`):
+
+```
+ALSA stalled for 101 ms, state DISCONNECTED, avail 0
+ALSA device lost (disconnected), reopening every second
+ALSA device back after 5000 ms
+output started after 14 periods, delay 3.0 4.0 5.0 5.0 6.0 7.0 7.0 7.0 7.0 7.0 7.0 7.0 7.0 7.0 ms
+```
+
+Danach: 0 Stille, 0 Resyncs.
 
 ### Verzögerung auf dem Weg
 
@@ -1165,15 +1262,14 @@ Die 4 ms im Flug bestätigt `/proc/asound/card0/pcm0p/sub0/status` bei vollem AL
 
 ### Stolpersteine
 
-- **Stillstand und Watchdog.** Im ersten Lauf über eine Stunde nahm ALSA nach 178 s keine Daten mehr an. `poll()` meldete ALSA weiter als bereit, `avail` blieb aber unter einer Periode. `rtp-play` lief mit FIFO 70 ohne Pause im Kreis und verdrängte die Netz-IRQ-Threads und `watchdogd` (beide FIFO 50), erst recht ssh mit normaler Priorität. Nach 60 s setzte der Watchdog das Board zurück (`omap_wdt: initial timeout 60 sec`). Seitdem erkennt `rtp-play` einen Stillstand nach 100 ms, meldet den ALSA-Zustand und startet die Ausgabe neu. Meldet ALSA mehr als zehnmal hintereinander „bereit“, ohne dass geschrieben wird, wartet es 1 ms. Warum ALSA stehen blieb, ist offen. Die Kernel-Meldungen waren nach dem Neustart weg, weil `/var/log` im RAM liegt.
-- **Logger störte die Wiedergabe.** Ein Logger, der jede Sekunde `dmesg -c` und `sync` ausführte, brachte den Regler an seine Grenze von +500 ppm, mit vielen Resyncs. Das passierte mit FIFO 90 und ebenso mit FIFO 60, also auch unterhalb von musb. Ohne den Logger war die Wiedergabe sofort wieder stabil. Vermutlich stört das Schreiben auf die eMMC den USB-Takt. Untersucht habe ich das nicht.
+- **Stillstand und Watchdog.** Im ersten Lauf über eine Stunde nahm ALSA nach 178 s keine Daten mehr an. `poll()` meldete ALSA weiter als bereit, `avail` blieb aber unter einer Periode. `rtp-play` lief mit FIFO 70 ohne Pause im Kreis und verdrängte die Netz-IRQ-Threads und `watchdogd` (beide FIFO 50), erst recht ssh mit normaler Priorität. Nach 60 s setzte der Watchdog das Board zurück (`omap_wdt: initial timeout 60 sec`). Seitdem erkennt `rtp-play` einen Stillstand nach 100 ms, meldet den ALSA-Zustand und startet die Ausgabe neu. Meldet ALSA mehr als zehnmal hintereinander „bereit“, ohne dass geschrieben wird, wartet es 1 ms. Die Kernel-Meldungen dieses Falls waren nach dem Neustart weg, weil `/var/log` im RAM liegt. Vermutlich war es derselbe VBUS-Einbruch wie im Abschnitt „Stromversorgung und VBUS“.
+- **Logger mit Echtzeitpriorität.** Ein Logger mit FIFO 60 oder 90, der jede Sekunde `dmesg -c` und `sync` ausführt, blockiert die IRQ-Threads und damit USB-DMA und Netzempfang (Abschnitt „Last und Prioritäten“). Mit normaler Priorität ist derselbe Logger harmlos.
 - **IGMP beim Neustart.** Beendet man `rtp-play` und startet es gleich wieder, leitet der SG250 die Gruppe nach etwa 4 s nicht mehr weiter, wie in Abschnitt 4 beschrieben. Abhilfe beim Testen: Ein `rtp-rx -d 0 -o ""` im Hintergrund hält die Gruppe offen.
 
 ### Offen
 
-- Warum ALSA nach 178 s stehen blieb.
-- Warum Schreiben auf die eMMC die USB-Wiedergabe stört.
-- Der Start ist noch nicht sauber. Je nachdem, wann die ersten Pakete im Verhältnis zur gesetzten Leseposition ankommen, zählen einige als verspätet (21 im Lauf über eine Stunde), oder es gibt am Anfang Stille (914 Frames, also 19 ms, in einem Lauf über 15 s). Beim Einschwingen erreichte `err` bis 0,6 ms. Besser wäre, die Ausgabe erst mit dem ersten Paket zu starten.
+- Ob der Stillstand nach 178 s im ersten Lauf ebenfalls ein VBUS-Einbruch war. Die Logs sind verloren.
+- Das Einschwingen des Reglers nach dem Start (`err` bis etwa 0,2 ms). Idee, nicht ausprobiert: Beim UCA202 hängt der Takt am Quarz des BBB, dessen Abweichung phc2sys schon als Frequenzkorrektur der Systemuhr eingestellt hat (`adjtimex`). Dieser Wert wäre ein guter Startwert für das Integral.
 - Kürzen auf 16 Bit ohne Dither.
 - Ein besserer Resampler für hohe Frequenzen.
 - Aufgabe 7: die Verzögerung zwischen dem Ausgang des AVIO und dem des Adapters mit einem Oszilloskop messen.

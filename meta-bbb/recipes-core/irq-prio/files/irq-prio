@@ -8,7 +8,12 @@
 # plays fewer than 48000 samples per second. rtp-play (70) and rtp-tx
 # (60) must not delay it, so it runs above them.
 #
-# Resulting order: USB host 80 > rtp-play 70 > rtp-tx 60 >
+# 47400000.dma-controller is the CPPI 4.1 DMA of the USB subsystem. Each
+# USB packet completes through its interrupt too (about as many
+# interrupts as musb-hdrc.1). A SCHED_FIFO 60 task that ran for a few
+# milliseconds blocked it at 50 and the USB output stopped for ~30 ms.
+#
+# Resulting order: USB host and USB DMA 80 > rtp-play 70 > rtp-tx 60 >
 # other IRQ threads 50 > ptp4l, phc2sys 40.
 
 set_irq_prio() { # pattern priority
@@ -22,9 +27,11 @@ set_irq_prio() { # pattern priority
 case "$1" in
     start|restart)
         set_irq_prio musb-hdrc.1 80
+        set_irq_prio 47400000.dma-controller 80
         ;;
     stop)
         set_irq_prio musb-hdrc.1 50
+        set_irq_prio 47400000.dma-controller 50
         ;;
     status)
         for d in /proc/[0-9]*; do

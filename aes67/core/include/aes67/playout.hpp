@@ -50,6 +50,10 @@ public:
 
     uint32_t read_ts() const { return read_ts_; }
 
+    // Number of frames in [read position, read position + frames) that
+    // hold data.
+    uint32_t valid_frames(uint32_t frames) const;
+
     // Frames between the read position and the end of the newest data.
     // Negative if all data is older than the read position.
     int32_t fill() const;
