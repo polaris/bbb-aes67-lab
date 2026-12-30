@@ -1,0 +1,275 @@
+#import "../vorlage.typ": *
+
+= Plattform <kap-plattform>
+
+Dieses Kapitel beschreibt, worauf der Stack läuft und wie er dorthin kommt: Yocto baut Kernel und Image, SWUpdate spielt es auf eine von zwei Systempartitionen, U-Boot startet die richtige, und der eigene Code kommt über das SDK auf das Board. Die Schritte zum Nachbauen stehen in `docs/anleitung.md`, hier geht es um den Aufbau und die Gründe.
+
+== Zwei Wege aufs Board
+
+#figure(
+  diagram(
+    spacing: (10mm, 7mm),
+    node-stroke: 0.7pt,
+    node-inset: 5pt,
+    node-corner-radius: 2pt,
+    node-shape: rect,
+    edge-stroke: 0.9pt,
+    label-size: 8pt,
+    node((0, 0), align(center)[*Repository* \ #klein[`meta-bbb`, `meta-bbb-swupdate`, \ `conf/local.inc`]], name: <repo>, width: 36mm),
+    node((1, 0), align(center)[*bitbake* \ #klein[Yocto 6.0]], name: <bb>, width: 22mm),
+    node((2, 0), align(center)[`update-image.swu` \ #klein[Root-Dateisystem]], name: <swu>, width: 30mm),
+    node((3, 0), align(center)[*SWUpdate* \ #klein[HTTP, Port 8080]], name: <swupd>, width: 26mm, fill: hell(farbe.rtp)),
+    node((3, 1.1), align(center)[freie Seite \ A oder B], name: <side>, width: 26mm, fill: hell(farbe.rtp)),
+    node((0, 2.2), align(center)[*Code* \ #klein[`aes67/`]], name: <code>, width: 36mm),
+    node((1, 2.2), align(center)[*SDK* \ #klein[CMake]], name: <sdk>, width: 22mm),
+    node((2, 2.2), align(center)[Programme \ #klein[ARM]], name: <bin>, width: 30mm),
+    node((3, 2.2), align(center)[`/data` \ #klein[eMMC]], name: <data>, width: 26mm, fill: hell(farbe.rtp)),
+    edge(<repo>, <bb>, "-|>"),
+    edge(<bb>, <swu>, "-|>"),
+    edge(<swu>, <swupd>, "-|>", [`curl`]),
+    edge(<swupd>, <side>, "-|>", [schreibt, \ Neustart]),
+    edge(<code>, <sdk>, "-|>"),
+    edge(<sdk>, <bin>, "-|>"),
+    edge(<bin>, <data>, "-|>", [`scp`]),
+    edge(<bb>, <sdk>, "--", [`populate_sdk`], label-side: right),
+  ),
+  caption: [Zwei Wege aufs Board. Oben das Image: Kernel, Systemdateien, Dienste. Unten der eigene Code während der Entwicklung. In Schritt 7 kommt auch er als Rezept ins Image.],
+) <abb-wege>
+
+Das *Image* enthält Kernel, Systemdateien und Dienste. Es ändert sich selten und kommt als Update-Datei über SWUpdate aufs Board (@abb-wege). Der *eigene Code* ändert sich oft. Während der Entwicklung übersetzt ihn das SDK, und `scp` kopiert ihn nach `/data`. Diese Partition überlebt jedes Update.
+
+#entscheidung(
+  [Eigene Programme vorerst unter `/data`],
+  lage: [Der Stack entsteht schrittweise und ändert sich oft. Ein neues Image dauert Minuten und startet das Board neu.],
+  optionen: [Jede Änderung als Rezept ins Image bauen; Programme mit dem SDK bauen und nach `/data` kopieren.],
+  wahl: [SDK und `/data`, solange der Stack wächst. Schritt 7 bringt ihn als Rezept ins Image, mit Diensten und Konfiguration.],
+  beleg: [Ein Durchlauf aus Bauen, Kopieren und Starten dauert Sekunden. `/data` überlebt den Wechsel zwischen A und B.],
+)
+
+== Yocto: Layer und Einstellungen
+
+Gebaut wird mit Yocto 6.0 („Wrynose“). `bitbake-setup` hat den Build unter `~/bitbake-builds/poky-wrynose` angelegt (Anleitung, Abschnitt 3). Die eigenen Layer liegen im Repository und sind dort per symbolischem Link eingebunden.
+
+#figure(
+  table(
+    columns: (auto, 1fr),
+    table.header[Layer][Inhalt],
+    [`openembedded-core/meta`], [Grundlage: Kernel-Rezepte, Images, Werkzeuge.],
+    [`meta-yocto-bsp`], [Die Maschine `beaglebone-yocto`.],
+    [`meta-poky`], [Die Distribution Poky.],
+    [`meta-oe`], [Zusätzliche Pakete, darunter `linuxptp`.],
+    [`meta-swupdate`], [SWUpdate.],
+    [`meta-bbb`], [Eigener Layer: Kernel (RT, Fragmente), Image `bbb-image`, PTP-Dienste, `eth-queues`, `irq-prio`.],
+    [`meta-bbb-swupdate`], [Eigener Layer: A/B-Partitionen, Bootskript, Update-Image, Bestätigung, Update-System vom USB-Stick.],
+  ),
+  caption: [Die Layer des Builds.],
+)
+
+Die Maschine und einige Grundeinstellungen kommen als Konfigurations-Fragmente, seit Yocto 6.0 der Ersatz für viele Zeilen in `local.conf`: `distro/poky`, `machine/beaglebone-yocto`, `core/yocto/root-login-with-empty-password` und `core/yocto/sstate-mirror-cdn`. Eigene Einstellungen stehen unter Versionskontrolle in `conf/local.inc`, die `local.conf` bindet sie nur ein:
+
+```
+BB_NUMBER_THREADS = "8"
+PARALLEL_MAKE = "-j 8"
+EXTRA_IMAGE_FEATURES:append:pn-bbb-image = " ssh-server-dropbear tools-debug"
+PREFERRED_PROVIDER_virtual/kernel = "linux-yocto-rt"
+```
+
+#merke[`root-login-with-empty-password` ist bequem im Labor, aber nichts für ein Gerät im Netz. Spätestens vor einer Veröffentlichung muss das anders werden.]
+
+== Der Kernel
+
+Der Kernel ist Linux 6.18 mit PREEMPT_RT. Für 32-Bit-ARM ist RT in Linux 6.18 noch nicht freigegeben. `linux-yocto-rt` aus OE-Core baut aber einen Branch, in dem der Patch „ARM: Allow to enable RT“ steckt. Das Rezept erlaubt nur qemu-Maschinen. Ein `bbappend` in `meta-bbb` schaltet den BeagleBone frei:
+
+```
+COMPATIBLE_MACHINE:beaglebone-yocto = "beaglebone-yocto"
+KMACHINE:beaglebone-yocto ?= "beaglebone"
+SRC_URI += "file://cpts.cfg file://mqprio.cfg file://usb-audio.cfg"
+```
+
+Drei Fragmente ergänzen die Konfiguration. Beide Kernel-Rezepte binden sie ein, also auch der Kernel ohne RT, falls man zurück will:
+
+#figure(
+  table(
+    columns: (auto, auto, 1fr),
+    table.header[Fragment][Option][Wofür],
+    [`cpts.cfg`], [`CONFIG_PTP_1588_CLOCK`, `CONFIG_TI_CPTS`], [Hardware-Uhr und Zeitstempel für PTP (Kapitel 3).],
+    [`mqprio.cfg`], [`CONFIG_NET_SCH_MQPRIO`], [Eigene TX-Queues für PTP und RTP (Kapitel 4).],
+    [`usb-audio.cfg`], [`CONFIG_SND_USB_AUDIO=m`], [Treiber für den UCA202.],
+  ),
+  caption: [Kernel-Fragmente in `meta-bbb/recipes-kernel/linux/files/`.],
+)
+
+Die Kommandozeile setzt das Bootskript: `console=ttyS0,115200 panic=5 omap_wdt.early_enable=1 root=PARTUUID=…`. `panic=5` startet nach einer Kernel-Panic nach 5 s neu, statt für immer zu warten. `omap_wdt.early_enable=1` lässt den Watchdog laufen, den U-Boot gestartet hat. Bekommt er 60 s lang kein Lebenszeichen, setzt er das Board zurück. Das ist einmal passiert, als `rtp-play` mit hoher Priorität im Kreis lief (Kapitel zur Wiedergabe).
+
+== Das Image
+
+`bbb-image` baut auf `core-image-minimal` auf. Dazu kommen:
+
+#figure(
+  table(
+    columns: (1.1fr, 1fr),
+    table.header[Paket][Wofür],
+    [`ethtool`, `iproute2-tc`], [Netzwerk: Kanäle, Zeitstempel, `mqprio`.],
+    [`linuxptp`, `linuxptp-phc2sys-init`], [PTP mit Konfiguration und beiden Diensten.],
+    [`util-linux-chrt`], [Echtzeitprioritäten in den Init-Skripten, BusyBox hat kein `chrt`.],
+    [`eth-queues`, `irq-prio`], [Eigene Init-Skripte: TX-Queues, Prioritäten der Interrupt-Threads.],
+    [`alsa-utils`, `kernel-module-snd-usb-audio`], [Audio über USB.],
+    [`swupdate`, `swupdate-www`, `u-boot-env`, `libubootenv-bin`, `hwrevision`, `swupdate-ab-select`, `update-confirm`], [Updates (aus `meta-bbb-swupdate`).],
+    [`ssh-server-dropbear`, `tools-debug`], [Zugang und `gdbserver` (aus `local.inc`).],
+  ),
+  caption: [Was `bbb-image` zu `core-image-minimal` hinzufügt.],
+)
+
+Das Modul für USB-Audio muss ausdrücklich in die Liste. Die Maschine empfiehlt zwar `kernel-modules`, das wirkt aber nur über `packagegroup-base`, und die ist in `core-image-minimal` nicht enthalten. Die Version des Images steht in `/etc/bbb-version` (`BBB_VERSION`, Standard 0.1.0).
+
+Das System startet mit `sysvinit`. Die Skripte in `/etc/init.d` laufen im Runlevel 5 nach ihren Namen sortiert:
+
+#figure(
+  table(
+    columns: (auto, 1fr),
+    table.header[Link][Dienst],
+    [`S01networking`], [Netzwerk.],
+    [`S10dropbear`], [SSH-Server.],
+    [`S15eth-queues`], [Drei TX-Queues mit `mqprio` (einmalig).],
+    [`S16irq-prio`], [USB und USB-DMA auf SCHED_FIFO 80 (einmalig).],
+    [`S20ptp4l`, `S20syslog`], [PTP-Client mit FIFO 40; Syslog in `/var/log` (RAM).],
+    [`S30phc2sys`], [Systemuhr nach der PHC, FIFO 40.],
+    [`S70swupdate`], [Update-Server.],
+    [`S99update-confirm`], [Bestätigt ein frisch eingespieltes Update.],
+  ),
+  caption: [Startreihenfolge in `/etc/rc5.d` (Auswahl).],
+)
+
+Die eigenen Init-Skripte folgen dem Muster von Dropbear: `start-stop-daemon -S -b -m -p /var/run/<name>.pid`. `-b` schickt das Programm in den Hintergrund, sonst bliebe der Start stehen. `-m -p` legt die PID-Datei an, über die `stop` den richtigen Prozess findet. Danach setzt `chrt -f -p 40` die Priorität. Ein Stolperstein dabei: BusyBox schreibt die PID-Datei bei `-b` womöglich erst nach der Rückkehr, das Skript wartet deshalb kurz darauf.
+
+== Partitionen, Start und Updates
+
+Die eMMC hat vier Partitionen (`meta-bbb-swupdate/files/wic/bbb-image.wks`):
+
+#figure(
+  block(width: 100%)[
+    #set text(size: 8.5pt)
+    #grid(
+      columns: (64fr, 256fr, 256fr, 128fr),
+      rows: 13mm,
+      gutter: 2pt,
+      block(fill: hell(farbe.sap), stroke: 0.6pt + farbe.sap, width: 100%, height: 100%, inset: 3pt,
+        align(center + horizon)[*boot* \ FAT, 64 MiB]),
+      block(fill: hell(farbe.rtp), stroke: 0.6pt + farbe.rtp, width: 100%, height: 100%, inset: 3pt,
+        align(center + horizon)[*root_a* (`mmcblk0p2`) \ ext4, 256 MiB, mit `/boot`]),
+      block(fill: hell(farbe.rtp), stroke: 0.6pt + farbe.rtp, width: 100%, height: 100%, inset: 3pt,
+        align(center + horizon)[*root_b* (`mmcblk0p3`) \ ext4, 256 MiB, mit `/boot`]),
+      block(fill: hell(farbe.usb), stroke: 0.6pt + farbe.usb, width: 100%, height: 100%, inset: 3pt,
+        align(center + horizon)[*data* (`mmcblk0p4`) \ ext4, 128 MiB]),
+    )
+  ],
+  kind: image,
+  caption: [Partitionen der eMMC, Breite nach Größe. `boot` enthält MLO, U-Boot, das Bootskript `boot.scr`, die Umgebung `uboot.env` und das Update-System. Jede Systemseite trägt ihren eigenen Kernel und Device Tree.],
+) <abb-partitionen>
+
+=== Der Start
+
+ROM, MLO und U-Boot (Version 2026.01, auf der eMMC) laden das Bootskript `boot.scr` aus der Partition `boot`. Es entscheidet, was startet (@abb-boot):
+
+#figure(
+  diagram(
+    spacing: (8mm, 6mm),
+    node-stroke: 0.7pt,
+    node-inset: 5pt,
+    node-corner-radius: 2pt,
+    node-shape: rect,
+    edge-stroke: 0.9pt,
+    label-size: 8pt,
+    node((0, 0), [`boot.scr`], name: <s>, width: 24mm),
+    node((0, 1), align(center)[Auslöser für das \ Update-System?], name: <q1>, width: 34mm, shape: fletcher.shapes.hexagon),
+    node((1.6, 1), align(center)[Update-System \ #klein[initramfs aus `boot`]], name: <rescue>, width: 30mm, fill: hell(farbe.ptp)),
+    node((0, 2), align(center)[Update im Test? \ #klein[`ustate = 1`]], name: <q2>, width: 34mm, shape: fletcher.shapes.hexagon),
+    node((1.6, 2), align(center)[`ab_count` + 1 \ #klein[über 3: andere Seite, \ `ustate = 3`]], name: <count>, width: 30mm),
+    node((0, 3), align(center)[Kernel und DTB \ von `rootpart` laden], name: <load>, width: 34mm),
+    node((1.6, 3), align(center)[andere Seite \ versuchen], name: <other>, width: 30mm),
+    node((0, 4), align(center)[`bootz`, \ `root=PARTUUID`], name: <boot>, width: 34mm, fill: hell(farbe.rtp)),
+    edge(<s>, <q1>, "-|>"),
+    edge(<q1>, <rescue>, "-|>", [ja]),
+    edge(<q1>, <q2>, "-|>", [nein], label-side: left),
+    edge(<q2>, <count>, "-|>", [ja]),
+    edge(<count>, <load>, "-|>"),
+    edge(<q2>, <load>, "-|>", [nein], label-side: left),
+    edge(<load>, <other>, "-|>", [scheitert]),
+    edge(<load>, <boot>, "-|>", [klappt], label-side: left),
+    edge(<other>, <boot>, "-|>"),
+  ),
+  caption: [Entscheidungen im Bootskript (`meta-bbb-swupdate/recipes-bsp/u-boot/files/boot.cmd`). Auslöser für das Update-System sind `rescue=1`, ein abgebrochenes Update oder `update.swu` auf einem USB-Stick.],
+) <abb-boot>
+
+Welche Seite aktiv ist, steht in der U-Boot-Variable `rootpart` (2 = A, 3 = B). Linux liest und schreibt die Umgebung mit `fw_printenv` und `fw_setenv`, sie liegt als Datei `uboot.env` in der Partition `boot`.
+
+=== Ein Update
+
+#figure(
+  table(
+    columns: (auto, 1fr, auto, auto, auto),
+    table.header[Schritt][Was geschieht][`rootpart`][`ustate`][`ab_count`],
+    [1], [Das Board läuft auf A.], [2], [0], [0],
+    [2], [`curl -F "file=@update-image.swu" http://<Board>:8080/upload`. SWUpdate wählt die freie Seite (`swupdate-ab-select`), schreibt das Root-Dateisystem nach B und setzt die Variablen aus `sw-description`.], [3], [1], [0],
+    [3], [SWUpdate startet das Board neu (`-p /sbin/reboot`). `boot.scr` zählt, weil `ustate = 1`.], [3], [1], [1],
+    [4a], [B kommt bis zum Login. `update-confirm` (S99) prüft und bestätigt.], [3], [0], [0],
+    [4b], [B startet nicht oder hängt (Watchdog, Panic). Nach mehr als 3 Versuchen schaltet `boot.scr` zurück auf A.], [2], [3], [0],
+  ),
+  caption: [Ablauf eines Updates mit den Variablen in der U-Boot-Umgebung. Solange `ustate = 1` ist, lehnt SWUpdate weitere Updates ab (`updateallowed`).],
+)
+
+SWUpdate setzt `ustate = 1` selbst, zählen und zurückschalten muss der Bootloader. So beschreibt es SWUpdate in „Best Practice“, und so macht es `boot.cmd`. Eine Folge im Alltag: Jede Seite hat ihren eigenen SSH-Schlüssel für Dropbear. Nach jedem Update meldet `ssh` einen geänderten Schlüssel. Die Entwicklung arbeitet deshalb mit einer eigenen `known_hosts`-Datei, aus der der alte Eintrag nach dem Seitenwechsel entfernt wird.
+
+Fällt beides aus, bleibt das *Update-System*: ein kleines Linux im RAM (initramfs) in der Partition `boot`. Es startet, wenn ein USB-Stick mit `update.swu` steckt, und schreibt beide Seiten neu (Auswahl `factory`). Abschnitt 23 der Anleitung beschreibt es.
+
+== SDK und eigener Code
+
+Das SDK entsteht aus dem Image (`bitbake bbb-image -c populate_sdk`) und liegt unter `~/sdk/bbb-6.0.4`. Es enthält den Cross-Compiler `arm-poky-linux-gnueabi-g++`, CMake und ein Abbild des Boards mit allen Bibliotheken und Headern der Pakete im Image, etwa `alsa-lib`. Kommt ein Paket mit Bibliothek dazu, braucht es ein neues SDK. Ein Skript setzt die Umgebung:
+
+```
+. ~/sdk/bbb-6.0.4/environment-setup-cortexa8hf-neon-poky-linux-gnueabi
+```
+
+CMake hat drei Presets (`aes67/CMakePresets.json`):
+
+#figure(
+  table(
+    columns: (auto, 1fr),
+    table.header[Preset][Zweck],
+    [`native`], [Auf dem PC, Debug. Nur hier laufen die Tests (`ctest --preset native`).],
+    [`bbb`], [Für das Board mit dem SDK, `RelWithDebInfo`. Ohne geladenes SDK bricht CMake ab (`AES67_REQUIRE_CROSS`), statt still für den PC zu bauen.],
+    [`bbb-debug`], [Für das Board, `-O0 -g` zum Debuggen.],
+  ),
+  caption: [Die CMake-Presets.],
+)
+
+Der Ablauf bei einer Änderung: übersetzen und testen auf dem PC, übersetzen mit dem SDK, `scp` nach `/data`, auf dem Board starten. Zum Debuggen startet `gdbserver :2345 /data/<programm>` auf dem Board, und `gdb` aus dem SDK verbindet sich mit `set sysroot $SDKTARGETSYSROOT`. In VS Code erledigt F5 alles in einem Zug („Debug on BBB“).
+
+== Werkzeuge auf dem Board
+
+#figure(
+  table(
+    columns: (auto, 1fr),
+    table.header[Werkzeug][Wofür im Projekt],
+    [`pmc`, `phc_ctl`], [PTP abfragen: Zustand, Grandmaster, Vergleich PHC und Systemuhr.],
+    [`ethtool`, `tc`], [Zeitstempel-Fähigkeiten, Kanäle, Queues und ihre Zähler.],
+    [`chrt`], [Prioritäten ansehen und setzen.],
+    [`aplay`, `amixer`], [Adapter prüfen, Lautstärke.],
+    [`/sys/kernel/tracing`], [`ftrace` ohne `trace-cmd`: Ereignisse, Function-Tracer. Die Funde zur qdisc und zum USB-Weg stammen von hier.],
+    [`fw_printenv`, `fw_setenv`], [U-Boot-Umgebung: Seite, Update-Status.],
+    [`gdbserver`], [Debuggen vom PC aus.],
+    [`clock-info`, `sap-list`, `rtp-rx`], [Eigene Werkzeuge zur Diagnose.],
+  ),
+  caption: [Werkzeuge auf dem Board.],
+)
+
+BusyBox stellt die meisten Grundbefehle. Einige Optionen fehlen, etwa `timeout`, `ps -o` oder `head -c`, und `/var/log` liegt im RAM. Nach einem Neustart sind die Meldungen des Kernels weg. Wer sie für eine Fehlersuche braucht, sichert sie vorher, mit normaler Priorität (Kapitel zum Netz).
+
+#fragen(
+  [Warum kommt der eigene Code heute über `scp` aufs Board und nicht über das Image?],
+  [Was steht in `conf/local.inc`, und warum dort und nicht in `local.conf`?],
+  [Was passiert, wenn ein Update auf B nicht bis zum Login kommt? Welche Variablen ändern sich?],
+  [Warum musste das USB-Audio-Modul ausdrücklich ins Image?],
+  [Warum ändert sich nach jedem Update der SSH-Schlüssel des Boards?],
+  [Wann braucht es ein neues SDK?],
+)

@@ -1,0 +1,3 @@
+# Build products: typst compile handbuch.typ
+handbuch.pdf
+.preview/
