@@ -1023,3 +1023,157 @@ Folgen:
 - Mit eigener Queue kommt unter `scp` kein Paket mehr als 0,62 ms nach dem Soll beim Treiber an. Mit dem Standard-Kernel und `-r 50` waren es 1,14 ms. Erst RT-Kernel, Priorität, `clock_nanosleep` und eigene Queue zusammen ergeben das.
 - Der Rest von etwa 0,1 ms gegenüber dem Lauf ohne Last bleibt. Ihn verursachen vermutlich die Hard-IRQs des Empfangs und der gemeinsame Weg durch IP und Treiber. Untersucht ist das nicht.
 - Die volle Leitung zum Board bleibt ein Problem für PTP (Abschnitt 5). Die Queues ordnen nur, was das Board sendet.
+
+## 7. Wiedergabe über USB-Audio
+
+Schritt 6 des Plans: Der empfangene Strom kommt mit fester Verzögerung zur PTP-Zeit aus einem USB-Audio-Adapter, einem Behringer UCA202.
+
+### Kernel und Image
+
+Der Kernel hatte `# CONFIG_SND_USB_AUDIO is not set`. Das Fragment `meta-bbb/recipes-kernel/linux/files/usb-audio.cfg` setzt `CONFIG_SND_USB_AUDIO=m`. Beide Kernel-bbappends binden es ein, also auch der RT-Kernel.
+
+Ins Image kommen `alsa-utils` (zieht `alsa-lib` mit) und `kernel-module-snd-usb-audio`. Das Modul muss ausdrücklich in `IMAGE_INSTALL` stehen. Die Maschine empfiehlt zwar `MACHINE_EXTRA_RRECOMMENDS = "kernel-modules"`, das wirkt aber nur über `packagegroup-machine-base` (`packagegroup-base.bb`). `core-image-minimal` installiert nur `packagegroup-core-boot`. Ohne den Eintrag lagen im Image nur ein paar Netz-Module.
+
+Danach ein neues SDK bauen und installieren, damit `alsa/asoundlib.h` und `libasound.so` im Sysroot liegen (Abschnitt 1, SDK). Ein installiertes SDK lässt sich nicht verschieben, das alte habe ich vorher umbenannt:
+
+```bash
+bitbake bbb-image -c populate_sdk
+mv ~/sdk/bbb-6.0.4 ~/sdk/bbb-6.0.4.old
+tmp/deploy/sdk/poky-glibc-x86_64-bbb-image-cortexa8hf-neon-beaglebone-yocto-toolchain-6.0.4.sh -y -d ~/sdk/bbb-6.0.4
+```
+
+### Der Adapter
+
+```
+root@beaglebone-yocto:~# aplay -l
+card 0: CODEC [USB Audio CODEC], device 0: USB Audio [USB Audio]
+root@beaglebone-yocto:~# cat /proc/asound/card0/stream0
+Burr-Brown from TI USB Audio CODEC at usb-musb-hdrc.1-1, full speed : USB Audio
+Playback:
+  Interface 1
+    Altset 1
+    Format: S16_LE
+    Channels: 2
+    Endpoint: 0x02 (2 OUT) (ADAPTIVE)
+    Rates: 32000, 44100, 48000
+...
+Capture:
+    Endpoint: 0x84 (4 IN) (ASYNC)
+```
+
+Zwei Angaben sind wichtig:
+
+- **Nur 16 Bit.** Die L24-Samples werden auf 16 Bit gekürzt (`int32_to_s16`, ohne Dither).
+- **Wiedergabe `ADAPTIVE`.** Der Adapter richtet seinen DAC-Takt nach der Datenmenge, die pro USB-Rahmen (1 ms, SOF) ankommt. Den Rahmentakt erzeugt der USB-Controller des BBB aus seinem Quarz. Der Ausgang läuft also im Takt des BBB-Quarzes, nicht im PTP-Takt.
+
+`aplay -D plughw:0,0` spielt die WAV-Datei aus Abschnitt 6 sauber ab. Der Mixer `PCM` steht auf −20 dB (`amixer -c 0 scontents`).
+
+Gegenprobe der Abtastrate: 30, 60 und 120 s Stille mit `aplay -D hw:CODEC` dauern, gemessen mit `/proc/uptime`, 30,16, 60,18 und 120,16 s. Mit Perioden von 48 Frames und 192 Frames Puffer dauern 10 und 40 s jeweils 0,05 s länger. Der Überschuss ist ein fester Anlaufaufwand. `/proc/uptime` hat nur 10 ms Auflösung, die Messung schließt also eine Abweichung von 1000 ppm sicher aus, feiner ist sie nicht.
+
+### Aufbau von rtp-play
+
+- **Kern:** `PlayoutBuffer` (`playout.hpp`). Pakete werden an der Stelle ihres RTP-Zeitstempels abgelegt, die Ausgabe liest fortlaufend und leert dabei. Ein verlorenes Paket kommt so als Stille heraus, verspätete Pakete (vor der Leseposition) und zu frühe (jenseits der Kapazität) werden verworfen. Den Speicher stellt der Aufrufer (`PlayoutStorage`), es gibt keine Speicheranforderung. Die Kapazität muss eine Zweierpotenz sein: Mit `ts % capacity` und zum Beispiel 48 Plätzen springt der Platz beim Überlauf des Zeitstempels bei 2^32. Das hat der Test `test_wrap` gefunden.
+- **Plattform:** `AlsaOutput` (`alsa.hpp`) öffnet `hw:CODEC` direkt, ohne Plug-Schicht und ohne Wandlung der Rate, 16 Bit, nicht blockierend. Es steckt in einer eigenen Bibliothek `aes67-alsa`, damit nur Abspieler an `libasound` hängen. Den SAP/SDP-Teil von `rtp-rx` gibt es jetzt als `stream_source.hpp` für beide Programme.
+- **App:** Eine Schleife mit `poll()` auf dem RTP-Socket und den Deskriptoren von ALSA. Pakete landen im Puffer, und sobald ALSA Platz für eine Periode hat, geht eine Periode hinaus.
+
+Die Zeitrechnung: `snd_pcm_delay` sagt, wie viele Frames noch vor dem nächsten geschriebenen Frame liegen (d). Der nächste Frame erreicht den Ausgang also zur PTP-Zeit „jetzt + d / Rate“. Bei fester Latenz L muss er das Sample der PTP-Zeit „jetzt + d / Rate − L“ sein. Dessen RTP-Zeitstempel (`a=mediaclk:direct`) ist das Ziel. `rtp-play` misst für jede Periode `err` = Leseposition − Ziel. Beim Start füllt es den ALSA-Puffer mit Stille, das startet die Wiedergabe, und setzt die Leseposition auf das Ziel. Liegt `err` über der Resync-Grenze, springt die Leseposition zurück aufs Ziel.
+
+```
+/data/rtp-play [-i eth0] [-n name | -f file.sdp] [-D hw:CODEC] [-l ms] [-c first]
+               [-P frames] [-B periods] [-R ms] [-T s] [-d seconds] [-r prio]
+```
+
+Standard: Latenz 10 ms, Perioden von 48 Frames (1 ms), 4 Perioden Puffer, Resync bei 10 ms, Zeitkonstante des Reglers 10 s (`-T 0` schaltet ihn ab). `-c` wählt den ersten von zwei Kanälen eines Stroms mit mehr Kanälen, ein Mono-Strom geht auf beide Ausgänge. Auf dem Board läuft es mit `-r 70`.
+
+### USB-IRQ unter PREEMPT_RT
+
+Der erste Test sah aus wie eine Drift von etwa 1000 ppm: `err` fiel um rund 1 ms pro Sekunde, und `rtp-play` schrieb in 20 s nur 959 232 Frames statt 960 000. Mit `aplay` lief derselbe Adapter genau. Der Unterschied war die Priorität. Der USB-Host-Controller des AM335x (musb) legt jedes isochrone Paket aus seinem Interrupt-Thread nach. Unter RT läuft der Thread `irq/37-musb-hdrc.1` mit SCHED_FIFO 50, `rtp-play` (70) und `rtp-tx` (60) laufen davor. Verpasst der Thread einen USB-Rahmen, verschiebt sich der Strom, und der Adapter bekommt weniger als 48 000 Samples pro Sekunde.
+
+Je 15 s mit `rtp-tx -L` als Quelle auf dem Board:
+
+| Prioritäten | err min / mittel / max |
+| --- | --- |
+| `rtp-tx` 60, `rtp-play` 70, musb-IRQ 50 | −10,6 / −4,9 / 0,3 ms, Resync |
+| alle normal | −0,8 / 0,9 / 1,4 ms, aber 7 872 Frames Stille |
+| `rtp-tx` 60, `rtp-play` 70, musb-IRQ 80 | 0,06 / 0,49 / 0,83 ms |
+
+Das Init-Skript `/etc/init.d/irq-prio` (Rezept `meta-bbb/recipes-core/irq-prio`, Start S16) setzt den Thread auf FIFO 80. Damit gilt: USB-Host 80 > `rtp-play` 70 > `rtp-tx` 60 > übrige IRQ-Threads 50 > ptp4l, phc2sys 40. `/etc/init.d/irq-prio status` zeigt die Prioritäten aller IRQ-Threads.
+
+### Drift ohne Ausgleich
+
+30 min AVIO-Strom, `rtp-play -l 100 -R 200 -T 0`: 100 ms Latenz, Resync und Regler aus.
+
+| Zeitraum | Drift | err | Füllstand |
+| --- | --- | --- | --- |
+| 0–300 s | 43,13 ppm | 0,96 → 13,43 ms | 91,6 → 78,6 ms |
+| 600–900 s | 43,11 ppm | 26,40 → 39,29 ms | 65,6 → 52,6 ms |
+| 1500–1800 s | 43,16 ppm | 65,18 → 78,11 ms | 27,6 → 14,6 ms |
+| gesamt | 43,12 ppm | Abweichung von der Geraden ±0,033 ms | −77 ms |
+
+Kein Paket verloren oder verspätet, keine Stille außer beim Start, bis der Puffer bis zur Latenz gefüllt war.
+
+Der Strom kommt mit genau 48 000 Samples pro PTP-Sekunde. Der Adapter verbraucht 43 ppm mehr, die Leseposition läuft dem Ziel davon, der Füllstand sinkt um 2,6 ms pro Minute. ptp4l und phc2sys melden die ganze Zeit `freq` +43 110 bis +43 158 ppb. Diesen Wert wendet linuxptp mit umgekehrtem Vorzeichen an (`clockadj_set_freq(c->clkid, -adj)` in `clock.c`, ebenso in `phc2sys.c`): PHC und Systemuhr werden um 43 ppm gebremst, der Quarz des BBB läuft also gegenüber dem AVIO 43 ppm zu schnell. Der Adapter hängt über den USB-Rahmentakt am selben Quarz.
+
+### Ausgleich: Resampler und Regler
+
+Beide liegen im Kern (`resampler.hpp`), ohne Speicheranforderung und ohne Bibliothek, damit sie später auf dem STM32 laufen.
+
+**Resampler.** Kubische Interpolation (Catmull-Rom) über vier Eingangsframes. Die Schrittweite (Eingangsframes pro Ausgangsframe) und die Position laufen in Festkomma mit 32 Bit Nachkommastellen. Deshalb sagt `input_needed()` vorab genau, wie viele Eingangsframes eine Periode braucht, und die Leseposition des Puffers bleibt frame-genau. Die Ausgabe hängt dem Eingang um `lag()` = 3 − Bruchteil Frames nach, das rechnet `err` mit ein.
+
+Größter Fehler eines Sinus mit −6 dBFS, schlechtester Bruchteil eingeschlossen (`test_resampler`):
+
+| Frequenz | 1 kHz | 5 kHz | 10 kHz | 15 kHz |
+| --- | --- | --- | --- | --- |
+| Fehler | −94,9 dBFS | −52,0 dBFS | −30,5 dBFS | −18,1 dBFS |
+
+Zu hohen Frequenzen hin wird die kubische Interpolation deutlich schlechter. Der Fehler ist im Wesentlichen eine Dämpfung der Höhen, die mit dem Bruchteil schwankt. Bei 43 ppm wandert der Bruchteil einmal in etwa 0,5 s durch, die Höhen schwanken also mit etwa 2 Hz. Gehört habe ich das mit Sprache nicht. Besser wäre ein Polyphasen-FIR mit gefenstertem Sinc, das kostet mehr Rechenzeit und eine Tabelle.
+
+**Regler.** `err` in Sekunden ändert sich mit de/dt = δ + u. Dabei ist δ der Taktunterschied (hier +43 ppm) und u = Schrittweite − 1. Ein PI-Regler setzt u = −(kp · e + ki · ∫e). Abgeleitet ergibt das e″ + kp · e′ + ki · e = 0, also ω = √ki und ζ = kp / (2√ki). Gewählt sind T = 1/ω = 10 s und ζ = 0,7, also ki = 0,01 s⁻² und kp = 0,14 s⁻¹. u ist auf ±500 ppm begrenzt. Eine Periode von 48 Frames braucht damit höchstens 49 Eingangsframes. Der Regler bekommt einmal pro Sekunde das Mittel von `err`. In der Simulation (`test_controller_converges`) erreicht `err` beim Einschwingen höchstens 0,20 ms, nach 120 s ist u = −43,01 ppm.
+
+### Prüfung über eine Stunde
+
+AVIO-Strom, `rtp-play -r 70 -l 10 -d 3600`, Regler an:
+
+| Größe | Wert |
+| --- | --- |
+| Pakete | 3 600 028, 21 verspätet (alle beim Start) |
+| Stille, Underruns, Stillstände, Resyncs | 0 |
+| `ratio` (u) nach dem Einschwingen | −42,89 ppm, Streuung 1,48 ppm |
+| Mittel von `err` je Sekunde | −0,070 bis +0,037 ms, Streuung 0,010 ms |
+| `err` je Periode | −0,764 bis +0,260 ms |
+| Füllstand des Puffers | nie unter 1,46 ms |
+
+ptp4l meldete am Ende `freq` +42 843 bis +42 876 ppb. Der Regler bildet also den Taktunterschied ab, auch als er sich seit der Messung ohne Ausgleich um 0,3 ppm verändert hatte. Beim Einschwingen erreichte `err` höchstens 0,26 ms, wie in der Simulation.
+
+Die einzelnen Werte von `err` je Periode bis −0,76 ms sind vermutlich Messrauschen: `snd-usb-audio` schätzt die Verzögerung in ganzen USB-Rahmen (`frame_diff * rate / 1000` in `snd_usb_pcm_delay()`, `sound/usb/pcm.c`), also mit einer Auflösung von 1 ms. Das Mittel je Sekunde bleibt davon unberührt.
+
+Abgehört: Ton sauber, keine Aussetzer.
+
+### Verzögerung auf dem Weg
+
+Gemessen mit 10 ms Latenz:
+
+| Station | Verzögerung | Quelle |
+| --- | --- | --- |
+| Netz: Alter des ersten Samples beim Empfang | 1,08 ms (min) bis 1,25 ms (Mittel) | `rtp-rx`: 1 ms Paketlänge plus Weg |
+| Reserve im eigenen Puffer | 1,5–2,7 ms | `fill` in `rtp-play` |
+| ALSA-Puffer | 3 ms | 192 Frames, beim Schreiben ist eine Periode frei |
+| USB: Pakete im Flug | 4 ms | `snd_pcm_delay` (7 ms) minus ALSA-Puffer |
+| Adapter: FIFO und DAC-Filter | nicht gemessen | dafür bräuchte es ein Oszilloskop (Aufgabe 7) |
+
+Die 4 ms im Flug bestätigt `/proc/asound/card0/pcm0p/sub0/status` bei vollem ALSA-Puffer: `delay 384`, `avail 0`, also 192 Frames im Puffer und 192 im USB. Die Reserve von mindestens 1,5 ms und der ALSA-Puffer ließen sich verkleinern. Ausprobiert habe ich das nicht.
+
+### Stolpersteine
+
+- **Stillstand und Watchdog.** Im ersten Lauf über eine Stunde nahm ALSA nach 178 s keine Daten mehr an. `poll()` meldete ALSA weiter als bereit, `avail` blieb aber unter einer Periode. `rtp-play` lief mit FIFO 70 ohne Pause im Kreis und verdrängte die Netz-IRQ-Threads und `watchdogd` (beide FIFO 50), erst recht ssh mit normaler Priorität. Nach 60 s setzte der Watchdog das Board zurück (`omap_wdt: initial timeout 60 sec`). Seitdem erkennt `rtp-play` einen Stillstand nach 100 ms, meldet den ALSA-Zustand und startet die Ausgabe neu. Meldet ALSA mehr als zehnmal hintereinander „bereit“, ohne dass geschrieben wird, wartet es 1 ms. Warum ALSA stehen blieb, ist offen. Die Kernel-Meldungen waren nach dem Neustart weg, weil `/var/log` im RAM liegt.
+- **Logger störte die Wiedergabe.** Ein Logger, der jede Sekunde `dmesg -c` und `sync` ausführte, brachte den Regler an seine Grenze von +500 ppm, mit vielen Resyncs. Das passierte mit FIFO 90 und ebenso mit FIFO 60, also auch unterhalb von musb. Ohne den Logger war die Wiedergabe sofort wieder stabil. Vermutlich stört das Schreiben auf die eMMC den USB-Takt. Untersucht habe ich das nicht.
+- **IGMP beim Neustart.** Beendet man `rtp-play` und startet es gleich wieder, leitet der SG250 die Gruppe nach etwa 4 s nicht mehr weiter, wie in Abschnitt 4 beschrieben. Abhilfe beim Testen: Ein `rtp-rx -d 0 -o ""` im Hintergrund hält die Gruppe offen.
+
+### Offen
+
+- Warum ALSA nach 178 s stehen blieb.
+- Warum Schreiben auf die eMMC die USB-Wiedergabe stört.
+- Der Start ist noch nicht sauber. Je nachdem, wann die ersten Pakete im Verhältnis zur gesetzten Leseposition ankommen, zählen einige als verspätet (21 im Lauf über eine Stunde), oder es gibt am Anfang Stille (914 Frames, also 19 ms, in einem Lauf über 15 s). Beim Einschwingen erreichte `err` bis 0,6 ms. Besser wäre, die Ausgabe erst mit dem ersten Paket zu starten.
+- Kürzen auf 16 Bit ohne Dither.
+- Ein besserer Resampler für hohe Frequenzen.
+- Aufgabe 7: die Verzögerung zwischen dem Ausgang des AVIO und dem des Adapters mit einem Oszilloskop messen.

@@ -2,7 +2,9 @@
 # It must build unchanged under Zephyr later.
 add_library(aes67-core STATIC
     src/l24.cpp
+    src/playout.cpp
     src/ptp_mgmt.cpp
+    src/resampler.cpp
     src/rtp.cpp
     src/rtp_stats.cpp
     src/rtp_time.cpp

@@ -1,0 +1,42 @@
+#!/bin/sh
+# Priorities of IRQ threads (PREEMPT_RT runs interrupt handlers as
+# SCHED_FIFO 50 threads).
+#
+# musb-hdrc.1 is the USB host port with the audio adapter. Its driver
+# queues every isochronous packet from the interrupt thread. If the
+# thread misses a 1 ms USB frame, the stream slips and the adapter
+# plays fewer than 48000 samples per second. rtp-play (70) and rtp-tx
+# (60) must not delay it, so it runs above them.
+#
+# Resulting order: USB host 80 > rtp-play 70 > rtp-tx 60 >
+# other IRQ threads 50 > ptp4l, phc2sys 40.
+
+set_irq_prio() { # pattern priority
+    for d in /proc/[0-9]*; do
+        case "$(cat $d/comm 2>/dev/null)" in
+            irq/*-$1) chrt -f -p $2 ${d#/proc/} >/dev/null ;;
+        esac
+    done
+}
+
+case "$1" in
+    start|restart)
+        set_irq_prio musb-hdrc.1 80
+        ;;
+    stop)
+        set_irq_prio musb-hdrc.1 50
+        ;;
+    status)
+        for d in /proc/[0-9]*; do
+            case "$(cat $d/comm 2>/dev/null)" in
+                irq/*) echo "$(cat $d/comm): $(chrt -p ${d#/proc/} | tail -n 1 | sed 's/.*: //')" ;;
+            esac
+        done
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

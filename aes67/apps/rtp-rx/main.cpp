@@ -19,8 +19,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <string>
 
 #include <unistd.h>
@@ -28,12 +26,11 @@
 #include "aes67/l24.hpp"
 #include "aes67/linux/clock.hpp"
 #include "aes67/linux/phc.hpp"
+#include "aes67/linux/stream_source.hpp"
 #include "aes67/linux/udp.hpp"
 #include "aes67/rtp.hpp"
 #include "aes67/rtp_stats.hpp"
 #include "aes67/rtp_time.hpp"
-#include "aes67/sap.hpp"
-#include "aes67/sap_directory.hpp"
 #include "aes67/sdp.hpp"
 #include "aes67/wav.hpp"
 
@@ -75,76 +72,6 @@ void usage(const char* prog)
                  "  -b  SO_RCVBUF in bytes (default: system default)\n"
                  "  -p  PTP hardware clock for the packet age (default /dev/ptp0)\n",
                  prog);
-}
-
-bool sdp_from_file(const char* path, Sdp& sdp)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        std::fprintf(stderr, "rtp-rx: cannot read %s\n", path);
-        return false;
-    }
-    const std::string text{std::istreambuf_iterator<char>(in),
-                           std::istreambuf_iterator<char>()};
-    const SdpError e = parse_sdp(text, sdp);
-    if (e != SdpError::Ok) {
-        std::fprintf(stderr, "rtp-rx: %s: %s\n", path, to_string(e));
-        return false;
-    }
-    return true;
-}
-
-// SAP stays open for the whole run. Reasons: rtp-rx sees when its
-// stream is deleted or changed, and closing the SAP socket right
-// before joining the RTP group made the switch (SG250) stop
-// forwarding the RTP stream after 2.7 s (IGMP leave and join within
-// about a millisecond).
-struct SapListener {
-    linux_platform::MulticastReceiver rx;
-    SapDirectory dir;
-    linux_platform::RxInfo info;
-    uint8_t buf[2048];
-
-    bool open(const char* ifname)
-    {
-        std::string error;
-        if (!rx.open("239.255.255.255", 9875, ifname, error)) {
-            std::fprintf(stderr, "rtp-rx: SAP: %s\n", error.c_str());
-            return false;
-        }
-        return true;
-    }
-
-    // Handles one SAP packet if one arrives within timeout_ms.
-    bool poll(int timeout_ms, SapResult& r)
-    {
-        const ssize_t n = rx.receive(buf, sizeof buf, timeout_ms, info);
-        if (n <= 0)
-            return false;
-        SapPacket packet;
-        if (parse_sap(buf, static_cast<std::size_t>(n), packet) != SapError::Ok)
-            return false;
-        r = dir.handle(packet, linux_platform::monotonic_ms());
-        return true;
-    }
-};
-
-bool sdp_from_sap(const Options& opt, SapListener& sap, Sdp& sdp)
-{
-    std::printf("waiting for SAP announcement%s%s%s ...\n", *opt.name ? " of \"" : "",
-                opt.name, *opt.name ? "\"" : "");
-    const uint64_t deadline = linux_platform::monotonic_ms() + opt.sap_wait_s * 1000ull;
-    while (!g_stop && linux_platform::monotonic_ms() < deadline) {
-        SapResult r;
-        if (sap.poll(500, r) &&
-            (r.change == SapChange::New || r.change == SapChange::Updated) &&
-            r.entry.sdp.session_name.find(opt.name) != std::string::npos) {
-            sdp = r.entry.sdp;
-            return true;
-        }
-    }
-    std::fprintf(stderr, "rtp-rx: no matching SAP announcement\n");
-    return false;
 }
 
 double dbfs(int32_t peak)
@@ -255,11 +182,20 @@ int main(int argc, char** argv)
     sigaction(SIGTERM, &sa, nullptr);
 
     Sdp sdp;
-    SapListener sap;
+    linux_platform::SapListener sap;
     const bool use_sap = opt.sdp_file == nullptr;
-    if (use_sap ? !(sap.open(opt.ifname) && sdp_from_sap(opt, sap, sdp))
-                : !sdp_from_file(opt.sdp_file, sdp))
-        return 1;
+    {
+        std::string error;
+        if (use_sap ? !sap.open(opt.ifname, error)
+                    : !linux_platform::sdp_from_file(opt.sdp_file, sdp, error)) {
+            std::fprintf(stderr, "rtp-rx: %s\n", error.c_str());
+            return 1;
+        }
+        if (use_sap && !linux_platform::sdp_from_sap(sap, opt.name, opt.sap_wait_s, g_stop, sdp)) {
+            std::fprintf(stderr, "rtp-rx: no matching SAP announcement\n");
+            return 1;
+        }
+    }
 
     std::printf("stream \"%s\": %s:%u, %s/%u/%u, PT %u\n", sdp.session_name.c_str(),
                 sdp.connection_address.c_str(), sdp.port, sdp.encoding.c_str(),

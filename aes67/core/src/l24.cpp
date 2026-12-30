@@ -33,4 +33,10 @@ void int32_to_s24le(const int32_t* src, std::size_t count, uint8_t* dst)
     }
 }
 
+void int32_to_s16(const int32_t* src, std::size_t count, int16_t* dst)
+{
+    for (std::size_t i = 0; i < count; ++i)
+        dst[i] = static_cast<int16_t>(src[i] >> 8);
+}
+
 } // namespace aes67

@@ -10,4 +10,7 @@ target_link_libraries(rtp-rx PRIVATE aes67-linux)
 add_executable(rtp-tx rtp-tx/main.cpp)
 target_link_libraries(rtp-tx PRIVATE aes67-linux)
 
-install(TARGETS clock-info sap-list rtp-rx rtp-tx)
+add_executable(rtp-play rtp-play/main.cpp)
+target_link_libraries(rtp-play PRIVATE aes67-alsa)
+
+install(TARGETS clock-info sap-list rtp-rx rtp-tx rtp-play)
