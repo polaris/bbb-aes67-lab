@@ -17,10 +17,10 @@ Heute kann das System:
 
 === Umfang: welcher Teil von AES67 <kap-ueberblick-umfang>
 
-Der Stack deckt den Teil von AES67 ab, den Dante im AES67-Modus braucht, in beide Richtungen. Er setzt nicht die ganze Norm um. Umgesetzt sind:
+Der Stack deckt den Teil von AES67 ab, den Dante im AES67-Modus braucht, in beide Richtungen, dazu die Formate, die AES67 von Empfängern verlangt oder empfiehlt. Er setzt nicht die ganze Norm um. Umgesetzt sind:
 
 - Medientakt nach RFC 7273: `ts-refclk` mit PTP, `mediaclk:direct` mit Versatz.
-- RTP über UDP und IPv4 als Multicast, L24, 48 kHz, 1 ms. Der Empfang verkraftet bis zu 8 Kanäle.
+- RTP über UDP und IPv4 als Multicast, L16 und L24, bis zu 8 Kanäle. Pflicht sind 48 kHz und 1 ms; der Sender kann außerdem 96 kHz und Paketzeiten von 125 µs bis 4 ms.
 - SDP lesen und schreiben, SAP empfangen, ankündigen und löschen.
 - DSCP 34 für RTP und 46 für PTP (`ptp4l`).
 - Empfang mit fester Latenz zur PTP-Zeit, mit Ausgleich der Drift.
@@ -30,20 +30,20 @@ Der Stack deckt den Teil von AES67 ab, den Dante im AES67-Modus braucht, in beid
   table(
     columns: (auto, 1fr, 1.3fr),
     table.header[Punkt][Stand im Stack][Was AES67 verlangt, Stand der Prüfung],
-    [L16], [Empfänger und Sender können nur L24.], [16 und 24 Bit gehören zu AES67. Ob ein Empfänger beides können muss, ist gegen die Norm zu prüfen. Wäre es Pflicht, wäre das die wichtigste Lücke.],
-    [Unicast], [Der Empfänger tritt immer einer Multicast-Gruppe bei. Die Verbindungsverwaltung über SIP fehlt.], [AES67 sieht Unicast vor, mit SIP für den Aufbau. Ob Pflicht, ist ungeprüft. Viele Geräte können nur Multicast.],
-    [Paketzeit], [Der Sender kann nur 1 ms, der Empfang anderer Paketzeiten ist ungetestet.], [1 ms ist für alle Geräte Pflicht. 125 µs, 250 µs, 333 µs und 4 ms sind empfohlen.],
-    [Abtastrate], [Nur 48 kHz.], [48 kHz ist Pflicht, 44,1 und 96 kHz sind optional.],
-    [RTCP], [Fehlt.], [Erwähnt als ein mögliches Mittel, eine Verbindung zu überwachen. Eine Pflicht ist nicht belegt.],
+    [L16 und L24], [Empfänger nehmen beides an, der Sender kann beides (`-e`). Ausgabe auf 16 Bit mit TPDF-Dither.], [Pflicht: Empfänger müssen L16 und L24 können, Sender eines davon. Erfüllt.],
+    [Unicast], [Der Empfänger tritt immer einer Multicast-Gruppe bei. SIP fehlt.], [Pflicht: Unicast und Multicast, für Unicast SIP, auch ohne Server. Offen.],
+    [Paketzeit], [Sender: 125 µs bis 4 ms (`-t`). `rtp-play` sauber bei 1 und 4 ms, bei 250 und 333 µs nicht, solange der Sender auf demselben Board läuft.], [1 ms ist Pflicht und erfüllt. 125 µs, 250 µs, 333 µs und 4 ms sind empfohlen.],
+    [Abtastrate], [48 kHz; der Sender auch 96 kHz (`-R`).], [48 kHz ist Pflicht, 44,1 und 96 kHz sind empfohlen.],
+    [RTCP], [Fehlt; eintreffendes RTCP stört nicht.], [Empfohlen, nicht Pflicht. Tolerieren ist Pflicht und erfüllt.],
     [Erkennung], [Nur SAP, kein mDNS/DNS-SD.], [AES67 nennt mehrere Verfahren, schreibt aber keines vor.],
-    [PTP], [Den Client stellt `ptp4l`, nicht der Stack.], [Unter Zephyr eine offene Frage (Fahrplan).],
+    [PTP], [Den Client stellt `ptp4l`, nicht der Stack.], [Pflicht: Default Profile nach IEEE 1588-2008, nur Slave ist erlaubt. Unter Zephyr eine offene Frage (Fahrplan).],
     [`rtp-play`], [Keine Statistik nach RFC 3550 (Verlust über Sequenznummern, Jitter), kein ausdrücklicher Umgang mit SSRC-Wechseln, ein Strom zur Zeit, Ausgabe mit 2 Kanälen und 16 Bit wegen des Adapters.], [Aufgabe von Schritt 7: entscheiden, ob `rtp-play` das von `rtp-rx` übernimmt.],
     [Interoperabilität], [Nur mit Dante (AVIO) und dem eigenen Sender getestet.], [--],
   ),
-  caption: [Was fehlt oder ungeprüft ist. Die Spalte rechts stützt sich nur auf eine Sekundärquelle (Wikipedia, Artikel „AES67“); den Abgleich mit dem „AES67 Practical Guide“ oder der Norm sieht Schritt 7 vor.],
+  caption: [Was fehlt oder ungeprüft ist, Stand 31.12.2026. Die vollständige Liste mit Pflicht und Empfehlung, Quellen und Testergebnissen steht in `docs/aes67-konformitaet.md`; sie wird nach jeder Änderung am Stack nachgezogen.],
 ) <tab-umfang>
 
-Zwei Anforderungen, die dieselbe Quelle nennt, erfüllt der Stack schon: Ein Empfänger muss mindestens das Dreifache der Paketzeit puffern, `rtp-play` puffert 10 ms bei 1 ms Paketzeit. Ein Sender muss mit weniger Schwankung als 17 Paketzeiten senden, bei `rtp-tx` kommt kein Paket mehr als 0,62 ms nach dem Soll beim Treiber an.
+Zwei weitere Pflichten erfüllt der Stack ebenfalls: Ein Empfänger muss mindestens das Dreifache der Paketzeit puffern, `rtp-play` puffert 10 ms bei 1 ms Paketzeit. Ein Sender muss mit weniger Schwankung als 17 Paketzeiten senden, bei `rtp-tx` kommt kein Paket mehr als 0,62 ms nach dem Soll beim Treiber an.
 
 === Fahrplan
 
@@ -163,7 +163,7 @@ AES67 setzt auf drei Protokolle, jedes mit einer eigenen Aufgabe:
 
 - *PTP* (IEEE 1588-2008) verteilt die Zeit. Alle Geräte stellen ihre Uhr auf die des Grandmasters, auf weniger als eine Mikrosekunde genau. Darauf beruht alles andere.
 - *SAP* (RFC 2974) kündigt Ströme an. Jede Ankündigung trägt ein *SDP* (RFC 4566), das einen Strom beschreibt: Adresse, Format, Bezugsuhr.
-- *RTP* (RFC 3550) trägt das Audio. Bei AES67 ist ein Paket 1 ms lang: 48 Samples pro Kanal bei 48 kHz, 24 Bit (L24).
+- *RTP* (RFC 3550) trägt das Audio. Bei AES67 ist ein Paket üblicherweise 1 ms lang: 48 Samples pro Kanal bei 48 kHz, 24 Bit (L24) oder 16 Bit (L16).
 
 Alles läuft als Multicast. Ein Sender schickt jedes Paket einmal, der Switch verteilt es an alle, die die Gruppe abonniert haben.
 

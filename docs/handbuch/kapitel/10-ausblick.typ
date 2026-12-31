@@ -5,7 +5,7 @@
 
 = Ausblick <kap-ausblick>
 
-Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, und die meisten Stolpersteine sind verstanden. Dieses Kapitel sammelt, was offen ist, und schaut auf die beiden nächsten Etappen: Schritt 7 und Zephyr auf dem STM32.
+Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, und die meisten Stolpersteine sind verstanden. Schritt 7 hat begonnen: Der Abgleich mit AES67 ist gemacht, L16 und der Sender mit Optionen sind fertig. Dieses Kapitel sammelt, was offen ist, und schaut auf die beiden nächsten Etappen: Schritt 7 und Zephyr auf dem STM32.
 
 == Offene Punkte
 
@@ -14,17 +14,19 @@ Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, u
     columns: (1fr, 1.1fr, auto),
     table.header[Punkt][Was zu tun ist][Kap.],
     table.cell(colspan: 3, text(weight: "bold")[In Schritt 7]),
-    [Umfang von AES67], [Abgleich mit dem „AES67 Practical Guide“: L16, Unicast mit SIP, Paketzeiten, Abtastraten, RTCP, Erkennung. Danach die Pflichtteile umsetzen.], [1],
+    [Unicast mit SIP], [Pflicht laut AES67, auch ohne SIP-Server. Großer Brocken, und es fehlt ein Gegenüber zum Testen. Zurückgestellt (`docs/aes67-konformitaet.md`).], [1],
+    [PICS ausfüllen], [Konformität erklärt man mit dem Formular aus AES67, Annex G. Dafür müsste die Norm vorliegen.], [1],
     [Zeitskala ARB], [Prüfen, ob AES67 sie zulässt.], [2],
     [`rtp-play` als Dienst], [Entscheiden, ob es Statistik und den Umgang mit SSRC-Wechseln von `rtp-rx` übernimmt.], [7],
+    [Warnung bei kleiner Latenz], [`rtp-play` soll warnen, wenn die Latenz nicht größer ist als Paketzeit + 7 ms.], [7],
     [Anmelden ohne Passwort], [Vor einer Veröffentlichung abschalten.], [5],
-    [Neuere Tests ohne Sanitizer], [Tests von Puffer und Resampler mit ASan und UBSan laufen lassen.], [6],
+    [Neuere Tests ohne Sanitizer], [Tests von Puffer, Resampler und `pcm` mit ASan und UBSan laufen lassen.], [6],
     table.cell(colspan: 3, text(weight: "bold")[Später, nach Bedarf]),
     [Messung am Ausgang], [Verzögerung zwischen Ausgang des AVIO und des Adapters mit einem Oszilloskop messen (Aufgabe 7 von Schritt 6).], [7],
     [Latenz senken], [Kleinerer ALSA-Puffer, weniger Reserve; nicht ausprobiert.], [1, 7],
     [Startwert des Reglers], [Die Frequenzkorrektur der Systemuhr (`adjtimex`) als Startwert des Integrals nehmen; das würde das Einschwingen verkürzen. Nur bei Adaptern am Quarz des BBB sinnvoll.], [7],
     [Besserer Resampler], [Polyphasen-FIR mit gefenstertem Sinc gegen die Dämpfung über 10 kHz.], [7],
-    [Dither], [Beim Kürzen auf 16 Bit Dither hinzufügen.], [7],
+    [Kurze Paketzeiten mit `rtp-play`], [Mit einem fremden Sender prüfen, ob `rtp-play` allein 125 bis 333 µs schafft.], [8],
     [SDP-Änderungen folgen], [`rtp-rx` und `rtp-play` sollen einer neuen Adresse aus SAP folgen.], [7],
     table.cell(colspan: 3, text(weight: "bold")[Beobachten]),
     [PTP unter Last], [Warum Sprünge bei 220 µs statt 123 µs?], [4],
@@ -39,8 +41,8 @@ Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, u
 Schritt 7 macht aus dem Labor ein vorzeigbares System. Am Ende soll ein frisch beschriebenes Board nach dem Einschalten empfangen und senden, ohne dass sich jemand anmeldet. Die Aufgaben laut Plan:
 
 + Den Stack mit seiner Geschichte in ein eigenes Repository auslagern. Mit `git filter-repo` bleiben nur der Ordner `aes67/` und die Commits, die ihn ändern; der Ordner wird zur neuen Wurzel.
-+ Abgleich mit AES67: Was fehlt, ist es Pflicht oder optional? (@tab-offen)
-+ Entscheiden, was `rtp-play` als Dienst von `rtp-rx` übernimmt, dann die Pflichtteile umsetzen, vermutlich zuerst L16 und Unicast.
++ Abgleich mit AES67: Was fehlt, ist es Pflicht oder optional? Erledigt, das Ergebnis steht in `docs/aes67-konformitaet.md`. L16 ist umgesetzt, Unicast mit SIP zurückgestellt.
++ Entscheiden, was `rtp-play` als Dienst von `rtp-rx` übernimmt.
 + Ein Rezept in `meta-bbb` mit `inherit cmake`, Init-Skript und Konfigurationsdatei (welcher Strom, welche Latenz).
 + Image bauen und per SWUpdate einspielen.
 + README, Lizenz und Anleitung fertigstellen; entscheiden, was öffentlich auf GitHub kommt.
@@ -80,7 +82,7 @@ Das eigentliche Ziel ist ein Mikrocontroller: ein STM32 mit Ethernet und PTP-Zei
       kasten(fill: hell(farbe.rtp), stroke: (paint: luma(110), dash: "dashed"))[Zephyr-Anwendung \ #klein[Empfänger und Sender in einem]],
       kasten(fill: hell(farbe.sap))[Plattform Linux \ #klein[Sockets, PHC, `ptp4l`, ALSA]],
       kasten(fill: hell(farbe.sap), stroke: (paint: luma(110), dash: "dashed"))[Plattform Zephyr \ #klein[Sockets, PTP-Uhr des Treibers, PTP-Stack, I2S/SAI]],
-      grid.cell(colspan: 2, kasten(fill: hell(farbe.usb))[*Kern, unverändert*: SDP, SAP, RTP, Statistik, Zeit, Puffer, Resampler, Regler]),
+      grid.cell(colspan: 2, kasten(fill: hell(farbe.usb))[*Kern, unverändert*: SDP, SAP, RTP, L16/L24 mit Dither, Statistik, Zeit, Puffer, Resampler, Regler]),
       kasten[Linux mit PREEMPT_RT auf dem AM335x],
       kasten(stroke: (paint: luma(110), dash: "dashed"))[Zephyr auf dem STM32],
     )

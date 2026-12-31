@@ -135,9 +135,13 @@ Der Kopf ist 12 Byte lang (@abb-rtp):
 
 === Nutzlast und Paketgröße
 
-L24 (RFC 3190) heißt: 24 Bit pro Sample, Zweierkomplement, das höchstwertige Byte zuerst, die Kanäle abwechselnd. Ein Frame enthält ein Sample jedes Kanals. AES67 schreibt 48 kHz und eine Paketzeit von 1 ms vor, also 48 Frames pro Paket. Bei zwei Kanälen sind das 288 Byte Nutzlast.
+L24 (RFC 3190) heißt: 24 Bit pro Sample, Zweierkomplement, das höchstwertige Byte zuerst, die Kanäle abwechselnd. Ein Frame enthält ein Sample jedes Kanals. Jedes AES67-Gerät muss 48 kHz und eine Paketzeit von 1 ms beherrschen, also 48 Frames pro Paket. Bei zwei Kanälen sind das 288 Byte Nutzlast.
 
-Ein Rahmen auf der Leitung hat damit 342 Byte: 14 Byte Ethernet, 20 Byte IP, 8 Byte UDP, 12 Byte RTP, 288 Byte Audio. Diese Länge `len=342` erkennt man im Trace wieder. Bei 1000 Paketen pro Sekunde belegt ein Strom etwa 2,7 Mbit/s, mit Präambel, Prüfsumme und Pausen zwischen den Rahmen etwa 2,9 Mbit/s. Bis zu 8 Kanäle bei 1 ms passen in einen Ethernet-Rahmen.
+L16 (RFC 3551) ist dasselbe mit 16 Bit pro Sample. Ein Empfänger muss L16 und L24 annehmen, ein Sender muss nur eines davon senden. Im SDP steht der Name des Formats in `a=rtpmap`, groß oder klein geschrieben (RFC 4855 lässt beides zu). Der Kern bringt beide Formate auf dieselbe 24-Bit-Skala (@kap-architektur).
+
+Empfohlen, aber nicht Pflicht, sind weitere Paketzeiten und Abtastraten: 125 µs, 250 µs, 333 µs und 4 ms, dazu 44,1 und 96 kHz. 333 µs steht für 16 Samples bei 48 kHz; `rtp-tx` schreibt dafür `a=ptime:0.333` ins SDP. Je kürzer die Paketzeit, desto kleiner die Latenz und desto mehr Pakete pro Sekunde: Bei 125 µs sind es 8000, jedes mit nur 6 Frames. Die vollständige Liste von Pflicht und Empfehlung, mit Quellen und dem Stand des Stacks, steht in `docs/aes67-konformitaet.md`.
+
+Ein Rahmen auf der Leitung hat damit 342 Byte: 14 Byte Ethernet, 20 Byte IP, 8 Byte UDP, 12 Byte RTP, 288 Byte Audio. Diese Länge `len=342` erkennt man im Trace wieder. Bei 1000 Paketen pro Sekunde belegt ein Strom etwa 2,7 Mbit/s, mit Präambel, Prüfsumme und Pausen zwischen den Rahmen etwa 2,9 Mbit/s. Bis zu 8 Kanäle bei 1 ms passen in einen Ethernet-Rahmen. Allgemein begrenzt der Rahmen die Nutzlast auf etwa 1440 Byte: 4 ms mit 8 Kanälen in L24 wären 4608 Byte und gehen nicht, 4 ms mit 2 Kanälen in L16 (768 Byte) gehen.
 
 == Der Medientakt: Zeitstempel und PTP-Zeit <kap-aes67-medientakt>
 
@@ -171,6 +175,8 @@ Das SDP verbindet die RTP-Zeitstempel mit der PTP-Uhr (RFC 7273):
 ) <abb-medientakt>
 
 Damit hat jedes Sample eine absolute Zeit (@abb-medientakt). Ein Empfänger kann aus dem Zeitstempel ausrechnen, wann das Sample entstanden ist, wie alt ein Paket bei der Ankunft ist und wann er es ausgeben muss. Der Kern rechnet das in `rtp_time.hpp`: `rtp_timestamp()` von der Zeit zum Zeitstempel, `rtp_to_ptp()` zurück, `rtp_age_ns()` für das Alter.
+
+Der Versatz in `a=mediaclk:direct=` muss nicht 0 sein. Ein Sender darf einen beliebigen Wert wählen, etwa damit die Zeitstempel nicht vorhersagbar mit kleinen Zahlen beginnen. Ein Empfänger muss ihn vom Zeitstempel abziehen, bevor er die PTP-Zeit ausrechnet. `rtp-tx` kann ihn mit `-o` setzen, `rtp-rx` und `rtp-play` lesen ihn aus dem SDP.
 
 Der Zeitstempel läuft nach 2#super[32] Samples über, bei 48 kHz nach 24 h 51 min. Die Funktionen wählen deshalb unter allen Zeiten mit demselben Zeitstempel die, die der aktuellen Zeit am nächsten liegt. Das ist eindeutig, solange das Paket weniger als etwa 12 h von der aktuellen Zeit entfernt ist.
 

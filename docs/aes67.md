@@ -1319,6 +1319,51 @@ Für die Wiedergabe spielt das keine Rolle. Abweichungen von einigen µs gehen b
 - Ob der Stillstand nach 178 s im ersten Lauf ebenfalls ein VBUS-Einbruch war. Die Logs sind verloren.
 - Das Einschwingen des Reglers nach dem Start (`err` bis etwa 0,2 ms). Idee, nicht ausprobiert: Beim UCA202 hängt der Takt am Quarz des BBB, dessen Abweichung phc2sys schon als Frequenzkorrektur der Systemuhr eingestellt hat (`adjtimex`). Dieser Wert wäre ein guter Startwert für das Integral.
 - Ob die PTP-Abweichungen mit abonniertem Strom wirklich vom Warten am Ausgang des Switches kommen. Prüfen ließe sich das mit einem Mitschnitt per Port-Spiegelung oder mit einem Empfänger am Gigabit-Port zum Vergleich.
-- Kürzen auf 16 Bit ohne Dither.
 - Ein besserer Resampler für hohe Frequenzen.
 - Aufgabe 7: die Verzögerung zwischen dem Ausgang des AVIO und dem des Adapters mit einem Oszilloskop messen.
+
+## 8. Aufräumen und veröffentlichen
+
+### Abgleich mit AES67
+
+Die Norm selbst lag nicht vor. Die Anforderungen stammen aus Quellen, die sie zitieren: vor allem dem Vortrag von Andreas Hildebrand auf der NAB 2014 und dem Papier der AIMS zu AES67 und ST 2110 von 2019. Die vollständige Liste mit Quellen, Stand und Testergebnissen steht in [`aes67-konformitaet.md`](aes67-konformitaet.md) und wird dort weitergeführt.
+
+Die wichtigsten Ergebnisse:
+
+- **L16:** Empfänger müssen L16 und L24 annehmen, Sender brauchen eines davon. Das war die einzige Pflichtlücke mit kleinem Aufwand.
+- **Unicast mit SIP:** Pflicht, aber ein großer Brocken, und es fehlt ein Gegenüber zum Testen. Vorerst zurückgestellt.
+- **RTCP:** Nur empfohlen. Pflicht ist, es zu tolerieren.
+- **Paketzeiten außer 1 ms und 44,1/96 kHz:** empfohlen.
+
+### L16 und Dither
+
+Neues Modul `pcm` im Kern:
+
+- `Encoding` (L16, L24), `parse_encoding()` ohne Unterschied zwischen Groß- und Kleinschreibung (RFC 4855).
+- `decode_samples()` bringt beide Formate auf dieselbe 24-Bit-Skala. Alles danach bleibt unverändert.
+- `Dither16`: TPDF-Dither mit ±1 LSB vor dem Runden auf 16 Bit, Zufallszahlen aus einem Xorshift-Generator ohne Allokation. `rtp-play` nutzt ihn für den UCA202, `rtp-tx` für L16.
+
+Die alte Funktion `int32_to_s16()`, die einfach abschnitt, ist entfernt.
+
+### Sender mit Optionen
+
+`rtp-tx` kann jetzt mehr:
+
+- `-e L16|L24`: Format
+- `-t 125|250|333|1000|4000`: Paketzeit in µs (333 steht für 16 Samples bei 48 kHz)
+- `-R 48000|96000`: Abtastrate
+- `-o`: Offset in `a=mediaclk:direct`
+
+Ströme mit mehr als 1440 Byte Nutzlast lehnt er ab, zum Beispiel 4 ms mit 8 Kanälen in L24.
+
+Bei 125 µs mit 8 Kanälen fiel der Sender anfangs zurück: rund 6300 statt 8000 Pakete pro Sekunde, und jede Sekunde ein Resync. Die Ursache war `SineSource::at()`. Es rechnete für jedes Sample eine 64-Bit-Modulo-Operation, auf dem Cortex-A8 ein Bibliotheksaufruf, dazu `sin()` in double. Jetzt erzeugt der Konstruktor eine Tabelle mit rate/ggT(rate, f) Werten (600 bei 440 Hz und 48 kHz). `fill()` rechnet die Modulo-Operation einmal pro Paket und zählt danach in 32 Bit weiter. Danach liefen 8000 Pakete pro Sekunde mit im Mittel 24 µs Verspätung beim Aufwachen, auch bei 96 kHz.
+
+`top` und `/proc/stat` taugen bei solchen Messungen nicht. Der Kernel bucht CPU-Zeit per Abtastung im Takt-Interrupt, und ein streng periodisch aufwachendes Programm verzerrt diese Abtastung.
+
+### Prüfungen
+
+Alle Tests liefen mit dem eigenen Sender auf demselben Board über Multicast-Loopback. Die Tabellen stehen in [`aes67-konformitaet.md`](aes67-konformitaet.md#prüfungen). Kurz:
+
+- Bei 1 ms sind alle Pflichtfälle fehlerfrei: L16 und L24, 8 Kanäle mit Kanalwahl in `rtp-play`, Offsets ungleich 0.
+- Bei 4 ms braucht `rtp-play` mehr Latenz als Paketzeit + 7 ms. 20 ms reichen, 12 ms nicht.
+- Bei 250 und 333 µs reicht die CPU nicht für Sender und `rtp-play` auf einem Kern. Wie viel `rtp-play` allein schafft, ist offen.

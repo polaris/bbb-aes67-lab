@@ -2,11 +2,26 @@
 
 = Senden, Empfangen, Wiedergabe <kap-programme>
 
-Drei Programme bilden den Kern der Anwendung: `rtp-tx` sendet einen Strom, `rtp-rx` empfängt und vermisst einen, `rtp-play` spielt einen ab. Dieses Kapitel beschreibt ihre Abläufe so, wie sie im Code stehen. Die Zahlen stammen aus dem Laborbuch, Abschnitte 4, 6 und 7.
+Drei Programme bilden den Kern der Anwendung: `rtp-tx` sendet einen Strom, `rtp-rx` empfängt und vermisst einen, `rtp-play` spielt einen ab. Dieses Kapitel beschreibt ihre Abläufe so, wie sie im Code stehen. Die Zahlen stammen aus dem Laborbuch, Abschnitte 4, 6, 7 und 8.
 
 == rtp-tx: senden
 
 `rtp-tx` sendet je Kanal einen Sinuston als AES67-Strom und kündigt ihn per SAP an. Kanal _c_ (ab 1 gezählt) bekommt _c_ mal die Grundfrequenz, also 440 Hz links und 880 Hz rechts, bei −12 dBFS.
+
+Ohne Optionen sendet es, was AES67 von jedem Gerät verlangt: L24, 48 kHz, 1 ms, 2 Kanäle. Mit Optionen deckt es auch die empfohlenen Formate ab, damit sich die Empfänger damit prüfen lassen:
+
+```
+/data/rtp-tx [-c 1..8] [-e L16|L24] [-t 125|250|333|1000|4000] [-R 48000|96000]
+             [-o offset] [-f Hz] [-l dBFS] [-r prio] [-L] ...
+```
+
+- `-e` wählt das Format. Bei L16 kürzt `rtp-tx` die 24-Bit-Samples mit Dither auf 16 Bit (@kap-programme-dither).
+- `-t` wählt die Paketzeit in µs. Die Zahl der Samples pro Paket ist Abtastrate mal Paketzeit, gerundet: 6 bei 125 µs, 16 bei 333 µs, 192 bei 4 ms. Ins SDP kommt die Paketzeit, die zu dieser Zahl gehört, bei 333 µs also `a=ptime:0.333`.
+- `-R` wählt 48 oder 96 kHz.
+- `-o` setzt den Versatz in `a=mediaclk:direct=`. Der RTP-Zeitstempel ist dann die Nummer des Samples plus diesem Wert. Damit lässt sich prüfen, ob Empfänger den Versatz beachten.
+- Ein Strom muss in einen Ethernet-Rahmen passen. Mehr als 1440 Byte Nutzlast lehnt `rtp-tx` beim Start ab, zum Beispiel 4 ms mit 8 Kanälen in L24.
+
+Die Beschreibung unten nimmt die Standardwerte an: 48 Samples pro Paket, 1000 Pakete pro Sekunde. Bei anderen Werten ändern sich nur diese Zahlen.
 
 === Wann ein Paket hinausgeht
 
@@ -75,12 +90,12 @@ Paket _k_ trägt die Samples _n_ bis _n_ + 47, sein RTP-Zeitstempel ist _n_. Es 
   caption: [Hauptschleife von `rtp-tx` (`apps/rtp-tx/main.cpp`). Nach einem Resync beginnt sie von oben.],
 ) <abb-tx-schleife>
 
-Die Schleife (@abb-tx-schleife) läuft einmal pro Paket, also 1000-mal pro Sekunde:
+Die Schleife (@abb-tx-schleife) läuft einmal pro Paket, bei 1 ms also 1000-mal pro Sekunde, bei 125 µs 8000-mal:
 
 + *Soll berechnen und prüfen.* Liegt der Sollzeitpunkt mehr als 10 ms in der Zukunft oder mehr als 200 ms in der Vergangenheit, ist die PTP-Zeit gesprungen. Dann misst `rtp-tx` den Versatz neu und beginnt am nächsten Paketrand der aktuellen Zeit (Resync).
 + *Schlafen.* Der Sollzeitpunkt auf der Systemuhr wird in einen Zeitpunkt auf `CLOCK_MONOTONIC` umgerechnet, und `clock_nanosleep()` schläft bis dahin. MONOTONIC wird dazu zwischen zwei Lesungen der Systemuhr gelesen. Liegen diese mehr als 5 µs auseinander, hat ein Interrupt dazwischen gelegen, und `rtp-tx` liest neu.
 + *Step prüfen.* Ein `timerfd` mit `TFD_TIMER_CANCEL_ON_SET`, ein Jahr in die Zukunft gestellt, meldet jeden Step der Systemuhr. Dann misst `rtp-tx` den Versatz neu. Ändert sich die PTP-Zeit dabei um weniger als 100 ms, läuft der Strom ohne Sprung weiter, sonst folgt ein Resync.
-+ *Senden.* Samples berechnen (`SineSource`), in L24 wandeln, Kopf davor, `send()`. Der Socket hat DSCP 34, TTL 32 und `SO_PRIORITY` 5 für die eigene TX-Queue.
++ *Senden.* Samples aus der Tabelle holen (`SineSource::fill()`), in L16 oder L24 wandeln (`encode_samples()`), Kopf davor, `send()`. Der Socket hat DSCP 34, TTL 32 und `SO_PRIORITY` 5 für die eigene TX-Queue.
 + *Sendezeitstempel holen.* Der Kernel meldet über die Fehler-Queue des Sockets (`SO_TIMESTAMPING` mit `OPT_ID`), wann der Treiber jedes Paket an die Hardware gegeben hat. Ein Ring merkt sich die Sollzeit der letzten 256 Pakete, so passt jeder Zeitstempel zu seinem Paket.
 + *Nebenbei.* Jede Sekunde misst `rtp-tx` den Versatz und gibt eine Zeile aus. Alle 30 s kündigt es per SAP an und fragt `ptp4l` nach dem Grandmaster. Wechselt der, steigt die Version im SDP, und es geht sofort eine neue Ankündigung hinaus. Beim Beenden schickt es eine SAP-Löschung.
 
@@ -90,6 +105,14 @@ Die Schleife (@abb-tx-schleife) läuft einmal pro Paket, also 1000-mal pro Sekun
   optionen: [`ktimers/0` höher stellen (alle weichen Timer aller Prozesse liefen dann mit hoher Priorität); `clock_nanosleep` auf der Systemuhr (ein Step zurück verlängert den Schlaf um den Sprung); `clock_nanosleep` auf MONOTONIC mit getrennter Erkennung von Steps.],
   wahl: [`clock_nanosleep` auf MONOTONIC. Aus einer Echtzeit-Task bekommt dieser Schlaf automatisch einen harten Timer. Der `timerfd` dient nur noch als Melder für Steps.],
   beleg: [Der späteste Wake sank von 2,2 ms auf 0,24 ms unter `scp` und auf 0,07 ms ohne Last. Die Probe mit `date -s` zeigt, dass Steps weiter erkannt werden (Laborbuch, Abschnitt 6).],
+)
+
+#entscheidung(
+  [Sinus aus einer Tabelle],
+  lage: [Bei 125 µs mit 8 Kanälen schaffte `rtp-tx` nur rund 6300 statt 8000 Pakete pro Sekunde und brauchte jede Sekunde einen Resync. `SineSource::at()` rechnete für jedes Sample die Phase mit einer 64-Bit-Modulo-Operation aus und dann `sin()` in double. Der Cortex-A8 kann 64 Bit nicht in Hardware teilen; jede Modulo-Operation ist ein Aufruf in die Bibliothek.],
+  optionen: [Phase als Gleitkommazahl weiterzählen (die Rundungsfehler wachsen mit der Zeit); Tabelle über eine Periode mit Index in Ganzzahlen.],
+  wahl: [Eine Tabelle mit allen Werten, die vorkommen können. Ein Ton mit _f_ Hz wiederholt sich bei der Rate _r_ nach _r_ / ggT(_r_, _f_) Samples, bei 440 Hz und 48 kHz nach 600. Der Konstruktor rechnet sie einmal aus. `fill()` rechnet die Modulo-Operation einmal pro Paket und zählt danach in 32 Bit weiter.],
+  beleg: [Danach 8000 Pakete pro Sekunde mit 8 Kanälen, auch bei 96 kHz, im Mittel 24 µs Verspätung beim Aufwachen. Ein Test prüft, dass `fill()` dieselben Werte liefert wie `at()` und höchstens um 1 von der Formel abweicht (Laborbuch, Abschnitt 8).],
 )
 
 === Messwerte
@@ -103,13 +126,14 @@ Die Schleife (@abb-tx-schleife) läuft einmal pro Paket, also 1000-mal pro Sekun
     [Treiber nach dem Soll (ohne Last)], [150 bis 200 µs bei 94,6 % der Pakete],
     [Unter `scp`, RT-Kernel, `-r 60`, eigene TX-Queue], [Treiber spätestens 0,62 ms nach dem Soll],
     [Im Dante Controller], [Erscheint als Sender, der AVIO spielt den Strom ab],
+    [125 µs, 8 Kanäle, 48 und 96 kHz, allein auf dem Board], [8000 Pakete pro Sekunde ohne Resync],
   ),
   caption: [Messwerte von `rtp-tx`.],
 )
 
 == rtp-rx: empfangen und vermessen
 
-`rtp-rx` holt das SDP aus SAP (`-n` mit einem Teil des Namens) oder aus einer Datei (`-f`), tritt der Gruppe bei und wertet jedes Paket aus. Auf Wunsch schreibt es das Audio in eine WAV-Datei (`-o`).
+`rtp-rx` holt das SDP aus SAP (`-n` mit einem Teil des Namens) oder aus einer Datei (`-f`), tritt der Gruppe bei und wertet jedes Paket aus. Auf Wunsch schreibt es das Audio in eine WAV-Datei (`-o`). Es nimmt L16 und L24 an, jede Paketzeit und Abtastrate, die das SDP nennt, und beachtet den Versatz in `a=mediaclk`. `decode_samples()` bringt beide Formate auf 24 Bit, die WAV-Datei hat deshalb immer 24 Bit.
 
 #figure(
   diagram(
@@ -145,6 +169,8 @@ Die Schleife (@abb-tx-schleife) läuft einmal pro Paket, also 1000-mal pro Sekun
 
 *SAP bleibt offen.* `rtp-rx` hört weiter auf SAP und meldet, wenn sein Strom gelöscht, geändert oder neu angekündigt wird. Folgen kann es einer neuen Adresse noch nicht.
 
+*Formate geprüft.* Gegen `rtp-tx` auf demselben Board (Multicast-Loopback, je 5 s) ging kein Paket verloren: L16 und L24, 2 und 8 Kanäle, Versatz 0x12345678 und 4 000 000 000, 250 µs, 333 µs, 4 ms und 96 kHz. Das Paketalter liegt jeweils knapp über der Paketzeit, bei 250 µs etwa bei 0,31 ms. Nur bei 125 µs mit 8 Kanälen fiel der Sender zurück, solange `rtp-rx` mitlief (@kap-echtzeit). Die Tabelle steht in `docs/aes67-konformitaet.md`.
+
 Eine Zeile pro Sekunde fasst zusammen:
 
 ```
@@ -171,9 +197,9 @@ Eine Schleife mit `poll()` wartet auf zwei Dinge: Pakete am Socket und Platz im 
     edge-stroke: 0.9pt,
     label-size: 8pt,
     node((0, 0), align(center)[Socket], name: <sock>, width: 18mm),
-    node((1, 0), align(center)[`parse_rtp()` \ #klein[L24, 2 Kanäle]], name: <parse>, width: 26mm),
+    node((1, 0), align(center)[`parse_rtp()` \ #klein[L16/L24, 2 Kanäle]], name: <parse>, width: 26mm),
     node((2, 0), align(center)[*Abspielpuffer* \ #klein[nach Zeitstempel]], name: <buf>, width: 28mm, fill: hell(farbe.ptp)),
-    node((3, 0), align(center)[*Resampler* \ #klein[kubisch, 16 Bit]], name: <rs>, width: 24mm),
+    node((3, 0), align(center)[*Resampler* \ #klein[kubisch, Dither 16 Bit]], name: <rs>, width: 24mm),
     node((4, 0), align(center)[ALSA \ #klein[`hw:CODEC`]], name: <alsa>, width: 20mm, fill: hell(farbe.usb)),
     node((2, 1), align(center)[*Ziel* \ #klein[PTP jetzt + _d_ − _L_]], name: <target>, width: 28mm),
     node((3, 1), align(center)[*Regler* \ #klein[PI, jede Sekunde]], name: <ctl>, width: 24mm),
@@ -189,7 +215,7 @@ Eine Schleife mit `poll()` wartet auf zwei Dinge: Pakete am Socket und Platz im 
   caption: [Datenfluss in `rtp-play` (`apps/rtp-play/main.cpp`). Oben der Weg der Samples, unten die Zeitrechnung: `err` ist die Leseposition minus Ziel, daraus springt die Leseposition beim Resync, und der Regler stellt das Verhältnis des Resamplers.],
 ) <abb-play-fluss>
 
-*Seite des Netzes.* Jedes Paket wird gelesen, die beiden gewünschten Kanäle ausgewählt (`-c`, ein Mono-Strom geht auf beide Ausgänge) und an der Stelle seines Zeitstempels in den Abspielpuffer geschrieben.
+*Seite des Netzes.* Jedes Paket wird gelesen, mit `decode_samples()` aus L16 oder L24 auf 24 Bit gebracht, die beiden gewünschten Kanäle ausgewählt (`-c`, ein Mono-Strom geht auf beide Ausgänge) und an der Stelle seines Zeitstempels in den Abspielpuffer geschrieben.
 
 *Seite der Ausgabe.* Hat ALSA Platz für eine Periode (48 Frames, 1 ms), passiert der Reihe nach:
 
@@ -197,7 +223,21 @@ Eine Schleife mit `poll()` wartet auf zwei Dinge: Pakete am Socket und Platz im 
 + Das Ziel ist der RTP-Zeitstempel des Samples zur PTP-Zeit „jetzt + _d_ − _L_“. `err` ist die Leseposition minus Ziel, abzüglich der Verzögerung des Resamplers (3 Frames minus Bruchteil).
 + Ist `err` größer als die Resync-Grenze (10 ms), springt die Leseposition aufs Ziel.
 + Der Resampler bekommt genau so viele Frames aus dem Puffer, wie er für 48 Ausgangsframes braucht, meist 48, manchmal 47 oder 49.
-+ Die Ausgabe wird auf 16 Bit gekürzt und an ALSA geschrieben.
++ Die Ausgabe wird mit Dither auf 16 Bit gekürzt und an ALSA geschrieben.
+
+=== Dither beim Kürzen auf 16 Bit <kap-programme-dither>
+
+Der UCA202 nimmt nur 16 Bit an. Schneidet man die unteren 8 Bit einfach ab, hängt der Fehler vom Signal ab. Bei leisen Tönen wird er zu einer Verzerrung mit Obertönen statt zu einem gleichmäßigen Rauschen. Dither addiert vor dem Runden ein kleines Zufallssignal, dann ist der Fehler vom Signal unabhängig und klingt wie leises Rauschen.
+
+`Dither16` (`core/pcm.hpp`) nutzt TPDF-Dither: die Differenz zweier gleichverteilter Zufallszahlen, zusammen ±1 LSB der 16-Bit-Stufe, also ±256 in der 24-Bit-Skala. Danach wird gerundet und auf den Bereich von 16 Bit begrenzt. Die Zufallszahlen kommen aus einem Xorshift-Generator mit 32 Bit Zustand, der keinen Speicher anfordert und pro Zahl nur drei Schiebeoperationen braucht. `rtp-play` dithert vor ALSA, `rtp-tx` beim Senden in L16. Der Test prüft, dass der Fehler höchstens 1 LSB beträgt, im Mittel null ist und nur einen Teil der Samples ändert.
+
+#entscheidung(
+  [TPDF-Dither ohne Noise Shaping],
+  lage: [Die erste Fassung schnitt beim Kürzen auf 16 Bit einfach ab. Seit L16 als Sendeformat dazukam, kürzt auch `rtp-tx`.],
+  optionen: [Abschneiden; Rechteck-Dither (RPDF, ±0,5 LSB, die Stärke des Rauschens hängt dann noch vom Signal ab); TPDF; TPDF mit Noise Shaping (schiebt das Rauschen zu hohen Frequenzen, braucht ein Filter mit Zustand pro Kanal).],
+  wahl: [TPDF. Es ist die einfachste Form, bei der Mittelwert und Stärke des Fehlers nicht vom Signal abhängen, und kostet pro Sample zwei Zufallszahlen.],
+  beleg: [Test `test-pcm`; `rtp-play` lief damit fehlerfrei mit L16 und L24 (Laborbuch, Abschnitt 8).],
+)
 
 === Der Abspielpuffer
 
@@ -308,7 +348,9 @@ Zwei Schutzmaßnahmen kamen nach einem Test mit absichtlich gestörtem USB dazu.
                [-P frames] [-B periods] [-R ms] [-T s] [-d seconds] [-r prio]
 ```
 
-Standard: Latenz 10 ms, Perioden von 48 Frames, 4 Perioden im ALSA-Puffer, Resync ab 10 ms, Zeitkonstante des Reglers 10 s (`-T 0` schaltet ihn ab). Auf dem Board läuft `rtp-play` mit `-r 70`.
+Standard: Latenz 10 ms, Perioden von 48 Frames, 4 Perioden im ALSA-Puffer, Resync ab 10 ms, Zeitkonstante des Reglers 10 s (`-T 0` schaltet ihn ab). Auf dem Board läuft `rtp-play` mit `-r 70`. `-c` wählt den ersten von zwei Kanälen, bei einem Strom mit 8 Kanälen etwa `-c 6` für die Kanäle 7 und 8.
+
+*Latenz und Paketzeit.* Ein Paket ist bei der Ankunft schon so alt wie seine Paketzeit, dazu kommen etwa 7 ms in ALSA und USB. Die Latenz muss deshalb größer sein als Paketzeit + 7 ms, mit etwas Reserve. Bei 1 ms reichen die 10 ms der Voreinstellung. Bei 4 ms waren 12 ms zu wenig (1486 von 5003 Paketen teilweise verspätet), 20 ms gingen fehlerfrei. Eine Warnung beim Start fehlt noch.
 
 #figure(
   table(
@@ -320,6 +362,9 @@ Standard: Latenz 10 ms, Perioden von 48 Frames, 4 Perioden im ALSA-Puffer, Resyn
     [Sechs Starts hintereinander], [0 verspätete Pakete, 0 Stille],
     [Gerät getrennt und wieder angebunden], [nach 5 s wieder da, danach ohne Stille],
     [Langzeitlauf, 11 h 55 min], [42 916 007 Pakete, 0 verspätet, 0 Stille, 0 Underruns, 0 Resyncs],
+    [L16 und L24, 1 ms, 2 und 8 Kanäle, Versatz ungleich 0], [0 verspätet, 0 Stille, 0 Underruns],
+    [4 ms, Latenz 20 ms / 12 ms], [fehlerfrei / 1486 von 5003 Paketen teilweise verspätet],
+    [250 und 333 µs, Sender auf demselben Board], [Underruns, Stille, Resyncs (@kap-echtzeit)],
   ),
   caption: [Messwerte von `rtp-play`.],
 )

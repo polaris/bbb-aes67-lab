@@ -116,7 +116,29 @@ Festgelegt wird das an drei Stellen: in den Init-Skripten von `ptp4l` und `phc2s
   caption: [Fallen unter PREEMPT_RT, in die das Projekt gelaufen ist.],
 )
 
-Zwei Nebenwirkungen von RT sind beobachtet, aber noch nicht verstanden. Das Lesen der PHC dauert 20 µs statt 0,6 µs, weshalb `phc2sys` die Systemuhr nur noch auf einige Mikrosekunden genau hält (Kapitel 3). Und während `rtp-play` läuft, wechselt die Genauigkeit von `ptp4l` von Minute zu Minute zwischen etwa 40 ns und 2 bis 3 µs. Für das Audio ist beides belanglos.
+Eine Nebenwirkung von RT ist beobachtet, aber noch nicht verstanden: Das Lesen der PHC dauert 20 µs statt 0,6 µs, weshalb `phc2sys` die Systemuhr nur noch auf einige Mikrosekunden genau hält (Kapitel 3). Eine zweite Beobachtung stand zuerst im selben Verdacht: `ptp4l` wird während der Wiedergabe ungenauer. Das liegt aber am Netz, nicht an RT, denn schon das Abonnieren des Stroms ohne Echtzeitpriorität macht den Unterschied (Kapitel 3). Für das Audio ist beides belanglos.
+
+== Grenzen der Rechenzeit
+
+Der BBB hat einen Kern. Alles im Zeitpfad teilt sich ihn, und mit der Paketzeit wächst die Arbeit pro Sekunde: Bei 1 ms laufen Sender und Empfänger je 1000-mal pro Sekunde, bei 125 µs je 8000-mal. Jeder Durchlauf kostet einen Weckvorgang, einen Systemaufruf und den Weg durch den Netzstapel, unabhängig davon, wie wenige Samples im Paket stecken.
+
+#figure(
+  table(
+    columns: (1fr, auto),
+    table.header[Aufbau (alles auf einem BBB)][Ergebnis],
+    [`rtp-tx` allein, 125 µs, 8 Kanäle, 48 und 96 kHz], [sauber, 8000 Pakete pro Sekunde],
+    [`rtp-tx` und `rtp-rx`, bis 250 µs], [sauber, kein Verlust],
+    [`rtp-tx` und `rtp-rx`, 125 µs, 8 Kanäle], [Sender fällt zurück],
+    [`rtp-tx` und `rtp-play`, 1 ms und 4 ms], [sauber],
+    [`rtp-tx` und `rtp-play`, 333 µs], [verspätete Pakete, Resyncs],
+    [`rtp-tx` und `rtp-play`, 250 µs], [Underruns, Stille, auch wenn der Sender Vorrang hat],
+  ),
+  caption: [Was ein Kern bei kurzen Paketzeiten schafft (Laborbuch, Abschnitt 8).],
+) <tab-paketrate>
+
+Was `rtp-play` allein schafft, wenn ein anderes Gerät sendet, ist offen. Dafür fehlt ein Sender mit kurzer Paketzeit; der AVIO sendet mit 1 ms. Für die Pflicht reicht es: AES67 verlangt 1 ms, die kürzeren Zeiten sind nur empfohlen.
+
+Der Sender selbst lief zuerst auch allein nicht mit 125 µs und 8 Kanälen, weil der Sinusgenerator für jedes Sample eine 64-Bit-Division rechnete. Die gibt es auf dem Cortex-A8 nur als Bibliotheksaufruf (Kapitel 7). Solche Kosten fallen bei 1000 Paketen pro Sekunde nicht auf und bei 8000 plötzlich doch.
 
 == Werkzeuge
 
@@ -138,6 +160,8 @@ Drei Kniffe haben sich bewährt:
 - *Am Fehler anhalten.* `rtp-tx -T 2` schreibt beim ersten Paket, das mehr als 2 ms zu spät beim Treiber ist, eine Zeile nach `trace_marker` und hält die Aufzeichnung an (`tracing_on` = 0). Im Ringpuffer steht dann genau das, was vor dem Fehler geschah. So fand sich die qdisc.
 - *Wer läuft in welchem Thread?* Der Function-Tracer mit Filter auf eine einzelne Funktion zeigt, in welchem Thread sie aufgerufen wird. So fand sich, dass `snd_complete_urb` im Interrupt-Thread des USB-Hosts läuft, und über `/proc/interrupts` dann der DMA-Interrupt.
 - *Wer rechnet wie lange?* Aus `sched_switch` lässt sich die Rechenzeit pro Prozess und die längste Zeit am Stück ausrechnen. So zeigte sich, dass der Logger etwa 24 ms pro Durchlauf brauchte.
+
+Nicht bewährt haben sich `top` und `/proc/stat`, um die Last eines Programms wie `rtp-tx` zu messen. Der Kernel bucht Rechenzeit per Stichprobe: Bei jedem Takt-Interrupt schreibt er den ganzen Takt dem Prozess gut, der gerade läuft. Ein Programm, das streng periodisch aufwacht, kurz rechnet und wieder schläft, steht im Takt-Interrupt fast nie oder fast immer auf der CPU, je nachdem, wie seine Periode zum Takt liegt. Die Zahlen sind dann zu klein oder zu groß. Verlässlicher ist, was das Programm selbst zählt: ob es seine Termine hält, wie spät es aufwacht, ob es Resyncs braucht.
 
 == Regeln
 

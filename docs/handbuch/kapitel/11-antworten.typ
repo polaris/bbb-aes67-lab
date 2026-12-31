@@ -182,7 +182,7 @@ Weil beides vom Betriebssystem abhängt. Unter Zephyr heißen Sockets, Uhren und
 ]
 
 #fa(4)[Welche Module fordern Speicher an, und warum ist das bei ihnen vertretbar?][
-SDP, SAP mit dem Verzeichnis der Ströme und `ptp_mgmt`. Sie nutzen `std::string` und `std::vector` beim Parsen und Bauen. Vertretbar ist das, weil sie selten laufen: ein SDP beim Start, eine Ankündigung alle 30 s, eine Abfrage von `ptp4l` alle 30 s. Keines liegt im Paketpfad, der 1000-mal pro Sekunde läuft. Dort, in `rtp`, `rtp_stats`, `rtp_time`, `l24`, `playout` und `resampler`, ist der Speicher fest. Unter Zephyr bräuchten die drei einen Heap und die volle C++-Bibliothek; ob sie auf feste Puffer umgestellt werden, ist dort zu entscheiden (@kap-ausblick).
+SDP, SAP mit dem Verzeichnis der Ströme und `ptp_mgmt`. Sie nutzen `std::string` und `std::vector` beim Parsen und Bauen. Vertretbar ist das, weil sie selten laufen: ein SDP beim Start, eine Ankündigung alle 30 s, eine Abfrage von `ptp4l` alle 30 s. Keines liegt im Paketpfad, der 1000-mal pro Sekunde läuft. Dort, in `rtp`, `rtp_stats`, `rtp_time`, `pcm`, `l24`, `playout` und `resampler`, ist der Speicher fest. Unter Zephyr bräuchten die drei einen Heap und die volle C++-Bibliothek; ob sie auf feste Puffer umgestellt werden, ist dort zu entscheiden (@kap-ausblick).
 ]
 
 #fa(5)[Warum taugen Mitschnitte aus Wireshark als Testdaten besser als selbst gebaute Pakete?][
@@ -278,10 +278,10 @@ Auf das Konto von RT geht auch, dass `linux-yocto-rt` den BeagleBone erst freige
 == Zu Kapitel 10: Ausblick <antworten-10>
 
 #fa(1)[Welche offenen Punkte gehören in Schritt 7, und warum gerade dorthin?][
-Fünf Punkte (@tab-offen): der Abgleich mit AES67 samt den Pflichtteilen, die Frage, ob AES67 die Zeitskala ARB zulässt, `rtp-play` als Dienst, die Anmeldung ohne Passwort und die Sanitizer für die neueren Tests. Alle hängen daran, dass Schritt 7 aus dem Labor ein System macht, das andere sehen und nutzen:
+Sieben Punkte (@tab-offen): Unicast mit SIP als letzte Pflichtlücke, das PICS-Formular, die Frage, ob AES67 die Zeitskala ARB zulässt, `rtp-play` als Dienst, die Warnung bei zu kleiner Latenz, die Anmeldung ohne Passwort und die Sanitizer für die neueren Tests. Der Abgleich mit AES67 selbst ist erledigt. Alle hängen daran, dass Schritt 7 aus dem Labor ein System macht, das andere sehen und nutzen:
 
 - Wer einen AES67-Stack veröffentlicht, muss sagen können, was fehlt, und die Pflichtteile haben.
-- Ein Dienst läuft ohne Aufsicht. Er muss mit einem Neustart des Senders allein zurechtkommen und melden, was geschieht.
+- Ein Dienst läuft ohne Aufsicht. Er muss mit einem Neustart des Senders allein zurechtkommen, melden, was geschieht, und vor einer Einstellung warnen, die nicht funktionieren kann.
 - Ein Gerät, an dem sich jeder ohne Passwort als root anmelden kann, gehört nicht ins Netz.
 - Code, den andere lesen und nutzen, sollte auch unter den Sanitizern sauber sein.
 
