@@ -1,16 +1,17 @@
 // rtp-tx: sends a sine tone as an AES67 stream and announces it with
 // SAP. Step 5 of PLAN-aes67.md.
 //
-// Timing: packet k carries samples n .. n+47 (1 ms at 48 kHz). Its
-// RTP timestamp is n (a=mediaclk:direct=0: samples since the PTP
-// epoch). It is sent when the PTP clock reaches the time of sample
-// n+48, i.e. once all its samples "exist", like a device that records
-// audio. The PTP time comes from the PHC: rtp-tx measures
+// Timing: packet k carries samples n .. n+N-1 (N = 48 for 1 ms at
+// 48 kHz). Its RTP timestamp is n + offset (a=mediaclk:direct=offset,
+// n = samples since the PTP epoch). It is sent when the PTP clock
+// reaches the time of sample n+N, i.e. once all its samples "exist",
+// like a device that records audio. The PTP time comes from the PHC: rtp-tx measures
 // CLOCK_REALTIME - PHC once per second, computes the send time on
 // CLOCK_REALTIME and sleeps until then with clock_nanosleep on
 // CLOCK_MONOTONIC (see the comment at StepDetector in main()).
 //
-//   rtp-tx [-i eth0] [-n name] [-a group] [-c channels] [-f Hz] [-l dBFS]
+//   rtp-tx [-i eth0] [-n name] [-a group] [-c channels] [-e L16|L24]
+//          [-t ptime-us] [-R rate] [-o offset] [-f Hz] [-l dBFS]
 //          [-d seconds] [-r prio] [-L]
 
 #include <array>
@@ -31,7 +32,7 @@
 #include <sys/timerfd.h>
 #include <unistd.h>
 
-#include "aes67/l24.hpp"
+#include "aes67/pcm.hpp"
 #include "aes67/linux/clock.hpp"
 #include "aes67/linux/phc.hpp"
 #include "aes67/linux/pmc.hpp"
@@ -48,9 +49,7 @@ namespace {
 using namespace aes67;
 
 constexpr unsigned kMaxChannels = 8;
-constexpr uint32_t kRate = 48000;
-constexpr uint32_t kPtimeUs = 1000;
-constexpr uint32_t kSamplesPerPacket = kRate / (1'000'000 / kPtimeUs); // 48
+constexpr std::size_t kMaxPayload = 1440; // AES67: room for IPv6 headers in 1500 bytes
 constexpr uint8_t kPayloadType = 97; // dynamic, as the AVIO uses
 constexpr int kRtpDscp = 34;         // AF41 (AES67, section 8.2)
 // Socket priority 5: own traffic class and TX queue under mqprio (see
@@ -65,6 +64,10 @@ struct Options {
     const char* group = "239.69.100.1";
     uint16_t port = 5004;
     unsigned channels = 2;
+    Encoding encoding = Encoding::L24;
+    unsigned ptime_us = 1000;    // 125, 250, 333, 1000 or 4000
+    uint32_t rate = 48000;       // 48000 or 96000
+    uint32_t media_offset = 0;   // a=mediaclk:direct=
     unsigned freq = 440; // channel c gets (c + 1) * freq
     double level = -12.0;
     unsigned duration_s = 0; // 0 = until Ctrl-C
@@ -83,13 +86,19 @@ void on_signal(int) { g_stop = 1; }
 void usage(const char* prog)
 {
     std::fprintf(stderr,
-                 "usage: %s [-i ifname] [-n name] [-a group] [-c channels] [-f Hz] [-l dBFS]\n"
+                 "usage: %s [-i ifname] [-n name] [-a group] [-c channels] [-e L16|L24]\n"
+                 "          [-t ptime-us] [-R rate] [-o offset] [-f Hz] [-l dBFS]\n"
                  "          [-d seconds] [-s sap-interval] [-r prio] [-L] [-p /dev/ptp0]\n"
                  "          [-u uds-path]\n"
                  "  -i  interface (default eth0)\n"
                  "  -n  session name (default \"BBB rtp-tx\")\n"
                  "  -a  multicast group (default 239.69.100.1), port 5004\n"
                  "  -c  channels, 1..%u (default 2)\n"
+                 "  -e  encoding L16 or L24 (default L24); L16 with TPDF dither\n"
+                 "  -t  packet time in us: 125, 250, 333, 1000 or 4000 (default 1000)\n"
+                 "  -R  sample rate: 48000 or 96000 (default 48000)\n"
+                 "  -o  RTP timestamp offset, a=mediaclk:direct= (default 0)\n"
+                 "      the payload must fit in 1440 bytes (channels x samples x bytes)\n"
                  "  -f  tone of channel 1 in Hz, channel c gets c times it (default 440)\n"
                  "  -l  level in dBFS (default -12)\n"
                  "  -d  duration in seconds, 0 = until Ctrl-C (default 0)\n"
@@ -316,12 +325,21 @@ int main(int argc, char** argv)
 {
     Options opt;
     int c;
-    while ((c = getopt(argc, argv, "i:n:a:c:f:l:d:s:r:T:Lp:u:h")) != -1) {
+    while ((c = getopt(argc, argv, "i:n:a:c:e:t:R:o:f:l:d:s:r:T:Lp:u:h")) != -1) {
         switch (c) {
         case 'i': opt.ifname = optarg; break;
         case 'n': opt.name = optarg; break;
         case 'a': opt.group = optarg; break;
         case 'c': opt.channels = static_cast<unsigned>(std::strtoul(optarg, nullptr, 10)); break;
+        case 'e':
+            if (!parse_encoding(optarg, opt.encoding)) {
+                usage(argv[0]);
+                return 2;
+            }
+            break;
+        case 't': opt.ptime_us = static_cast<unsigned>(std::strtoul(optarg, nullptr, 10)); break;
+        case 'R': opt.rate = static_cast<uint32_t>(std::strtoul(optarg, nullptr, 10)); break;
+        case 'o': opt.media_offset = static_cast<uint32_t>(std::strtoul(optarg, nullptr, 0)); break;
         case 'f': opt.freq = static_cast<unsigned>(std::strtoul(optarg, nullptr, 10)); break;
         case 'l': opt.level = std::strtod(optarg, nullptr); break;
         case 'd': opt.duration_s = static_cast<unsigned>(std::strtoul(optarg, nullptr, 10)); break;
@@ -335,11 +353,24 @@ int main(int argc, char** argv)
         }
     }
     if (opt.channels < 1 || opt.channels > kMaxChannels || opt.level > 0 ||
-        opt.freq == 0 || opt.freq * opt.channels >= kRate / 2 || opt.sap_interval_s == 0) {
+        opt.freq == 0 || opt.freq * opt.channels >= opt.rate / 2 || opt.sap_interval_s == 0 ||
+        (opt.rate != 48000 && opt.rate != 96000) ||
+        (opt.ptime_us != 125 && opt.ptime_us != 250 && opt.ptime_us != 333 &&
+         opt.ptime_us != 1000 && opt.ptime_us != 4000)) {
         usage(argv[0]);
         return 2;
     }
     const unsigned ch = opt.channels;
+    const uint32_t rate = opt.rate;
+    const Encoding enc = opt.encoding;
+    // 333 us stands for 1/3 ms: 16 samples at 48 kHz.
+    const uint32_t spp = static_cast<uint32_t>((uint64_t{rate} * opt.ptime_us + 500'000) / 1'000'000);
+    const std::size_t payload = std::size_t{spp} * ch * bytes_per_sample(enc);
+    if (payload > kMaxPayload) {
+        std::fprintf(stderr, "rtp-tx: %u samples x %u channels x %zu bytes = %zu bytes, more than %zu\n",
+                     spp, ch, bytes_per_sample(enc), payload, kMaxPayload);
+        return 2;
+    }
 
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     struct sigaction sa {};
@@ -404,17 +435,17 @@ int main(int argc, char** argv)
     sdp.ttl = kRtpTtl;
     sdp.port = opt.port;
     sdp.payload_type = kPayloadType;
-    sdp.encoding = "L24";
-    sdp.clock_rate = kRate;
+    sdp.encoding = encoding_name(enc);
+    sdp.clock_rate = rate;
     sdp.channels = static_cast<uint16_t>(ch);
-    sdp.ptime_us = kPtimeUs;
+    sdp.ptime_us = static_cast<uint32_t>(uint64_t{spp} * 1'000'000 / rate);
     sdp.has_refclk = true;
     sdp.refclk.source = "ptp";
     sdp.refclk.ptp_version = "IEEE1588-2008";
     sdp.refclk.ptp_gmid = format_clock_identity(parent.grandmaster);
     sdp.refclk.ptp_domain = parent.domain;
     sdp.has_mediaclk_direct = true;
-    sdp.mediaclk_offset = 0;
+    sdp.mediaclk_offset = opt.media_offset;
 
     Announcer sap;
     if (!sap.open(opt.ifname, ip, opt.loop, error)) {
@@ -464,10 +495,12 @@ int main(int argc, char** argv)
 
     std::vector<SineSource> tones;
     for (unsigned i = 0; i < ch; ++i)
-        tones.emplace_back(kRate, opt.freq * (i + 1), opt.level);
+        tones.emplace_back(rate, opt.freq * (i + 1), opt.level);
 
-    std::printf("sending \"%s\" to %s:%u from %s, L24/%u/%u, SSRC 0x%08x\n", opt.name,
-                opt.group, opt.port, ip_text.c_str(), kRate, ch, ssrc);
+    std::printf("sending \"%s\" to %s:%u from %s, %s/%u/%u, %u samples per packet, "
+                "offset %u, SSRC 0x%08x\n",
+                opt.name, opt.group, opt.port, ip_text.c_str(), encoding_name(enc), rate, ch, spp,
+                opt.media_offset, ssrc);
 
     // n: first sample of the next packet. resync() measures the offset
     // again and puts n on the packet boundary after the current PTP
@@ -478,14 +511,14 @@ int main(int argc, char** argv)
     auto resync = [&](const char* why, uint64_t keep) {
         measure_offset();
         const PtpTime now = from_ns(static_cast<uint64_t>(realtime_ns() - offset));
-        const uint64_t s = samples_since_epoch(now, kRate);
-        const uint64_t next = (s / kSamplesPerPacket + 1) * kSamplesPerPacket;
+        const uint64_t s = samples_since_epoch(now, rate);
+        const uint64_t next = (s / spp + 1) * spp;
         if (n + keep >= next && next + keep >= n)
             return;
         if (n != 0) {
             ++resyncs;
             std::printf("resync (%s): PTP time moved by %+.3f s\n", why,
-                        (static_cast<double>(next) - static_cast<double>(n)) / kRate);
+                        (static_cast<double>(next) - static_cast<double>(n)) / rate);
         }
         n = next;
     };
@@ -507,14 +540,15 @@ int main(int argc, char** argv)
     uint64_t next_report = start + 1000;
     uint64_t next_sap = start + opt.sap_interval_s * 1000ull;
 
-    uint8_t pkt[kRtpHeaderSize + kSamplesPerPacket * kMaxChannels * 3];
-    int32_t samples[kSamplesPerPacket * kMaxChannels];
-    const std::size_t pkt_len = kRtpHeaderSize + kSamplesPerPacket * ch * 3;
+    uint8_t pkt[kRtpHeaderSize + kMaxPayload];
+    int32_t samples[kMaxPayload / 2];
+    const std::size_t pkt_len = kRtpHeaderSize + payload;
+    Dither16 dither(ssrc);
 
     while (!g_stop) {
-        const int64_t target = static_cast<int64_t>(to_ns(sample_time(n + kSamplesPerPacket, kRate))) + offset;
+        const int64_t target = static_cast<int64_t>(to_ns(sample_time(n + spp, rate))) + offset;
         const int64_t now = realtime_ns();
-        // A packet is due every millisecond. Much earlier or later
+        // A packet is due every packet time. Much earlier or later
         // means the PTP time jumped (ptp4l stepped the PHC).
         if (target - now > 10 * kMs) {
             resync("PTP time went back", 0);
@@ -542,16 +576,16 @@ int main(int argc, char** argv)
             }
         }
         if (steps.stepped()) {
-            resync("clock was set", kRate / 10);
+            resync("clock was set", rate / 10);
             continue;
         }
         const int64_t wake = realtime_ns();
 
-        for (uint32_t f = 0; f < kSamplesPerPacket; ++f)
-            for (unsigned i = 0; i < ch; ++i)
-                samples[f * ch + i] = tones[i].at(n + f);
-        write_rtp_header(pkt, false, kPayloadType, seq, static_cast<uint32_t>(n), ssrc);
-        int32_to_l24(samples, kSamplesPerPacket * ch, pkt + kRtpHeaderSize);
+        for (unsigned i = 0; i < ch; ++i)
+            tones[i].fill(n, spp, samples + i, ch);
+        write_rtp_header(pkt, false, kPayloadType, seq,
+                         static_cast<uint32_t>(n) + opt.media_offset, ssrc);
+        encode_samples(enc, samples, spp * ch, pkt + kRtpHeaderSize, dither);
         if (rtp.send(pkt, pkt_len)) {
             target_ring[sent_count % kRing] = target;
             ++sent_count;
@@ -581,7 +615,7 @@ int main(int argc, char** argv)
                 tracer.stop(id, target_ring[id % kRing], late);
         }
 
-        n += kSamplesPerPacket;
+        n += spp;
         ++seq;
 
         // Grandmaster changes: the answer to the request sent with the

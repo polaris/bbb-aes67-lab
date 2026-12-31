@@ -1,5 +1,7 @@
 #include "aes67/sine.hpp"
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 #include "aes67/l24.hpp"
@@ -287,6 +289,30 @@ void test_sine()
     CHECK_EQ(quiet.at(12), 838861);
 }
 
+void test_sine_table_and_fill()
+{
+    // The table must match the direct formula, and fill() must match
+    // at(), for rates and tones that give long and short periods.
+    const uint32_t rates[] = {48000, 96000};
+    const uint32_t freqs[] = {440, 997, 1320, 3520, 11025};
+    for (uint32_t rate : rates)
+        for (uint32_t f : freqs) {
+            const aes67::SineSource s(rate, f, -12.0);
+            const double amp = 8388607.0 * std::pow(10.0, -12.0 / 20.0);
+            const uint64_t first = 123'456'789'012ull + f;
+            int32_t buf[3 * 200];
+            s.fill(first, 200, buf + 1, 3);
+            for (uint32_t i = 0; i < 200; ++i) {
+                const uint64_t n = first + i;
+                CHECK_EQ(buf[1 + 3 * i], s.at(n));
+                const uint64_t k = (n % rate) * f % rate;
+                const double v = amp * std::sin(2.0 * 3.14159265358979323846 *
+                                                static_cast<double>(k) / rate);
+                CHECK(std::abs(s.at(n) - static_cast<int32_t>(std::lround(v))) <= 1);
+            }
+        }
+}
+
 } // namespace
 
 int main()
@@ -302,5 +328,6 @@ int main()
     test_write_header();
     test_l24_encode_roundtrip();
     test_sine();
+    test_sine_table_and_fill();
     return test::result();
 }

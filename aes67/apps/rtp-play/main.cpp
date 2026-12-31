@@ -33,7 +33,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "aes67/l24.hpp"
+#include "aes67/pcm.hpp"
 #include "aes67/linux/alsa.hpp"
 #include "aes67/linux/clock.hpp"
 #include "aes67/linux/phc.hpp"
@@ -52,7 +52,7 @@ using namespace aes67;
 constexpr unsigned kOutChannels = 2; // the UCA202 plays stereo
 constexpr unsigned kMaxChannels = 8;
 constexpr std::size_t kMaxPayload = 1440;
-constexpr std::size_t kMaxFrames = kMaxPayload / 3;
+constexpr std::size_t kMaxFrames = kMaxPayload / 2; // L16, mono
 // 8192 frames = 171 ms at 48 kHz, enough for latency plus drift.
 constexpr uint32_t kBufferFrames = 8192;
 constexpr unsigned kMaxPeriod = 1024;
@@ -185,9 +185,10 @@ int main(int argc, char** argv)
     std::printf("stream \"%s\": %s:%u, %s/%u/%u, PT %u\n", sdp.session_name.c_str(),
                 sdp.connection_address.c_str(), sdp.port, sdp.encoding.c_str(),
                 sdp.clock_rate, sdp.channels, sdp.payload_type);
-    if (sdp.encoding != "L24" || sdp.channels > kMaxChannels ||
+    Encoding enc;
+    if (!parse_encoding(sdp.encoding, enc) || sdp.channels > kMaxChannels ||
         opt.first_channel >= sdp.channels) {
-        std::fprintf(stderr, "rtp-play: only L24 with up to %u channels, -c inside\n",
+        std::fprintf(stderr, "rtp-play: only L16 or L24 with up to %u channels, -c inside\n",
                      kMaxChannels);
         return 1;
     }
@@ -312,6 +313,7 @@ int main(int argc, char** argv)
     int32_t in_buf[(kMaxPeriod + 4) * kOutChannels];
     int32_t period_buf[kMaxPeriod * kOutChannels];
     int16_t pcm[kMaxPeriod * kOutChannels];
+    Dither16 dither; // the UCA202 takes 16 bit: TPDF dither instead of truncation
     linux_platform::RxInfo info;
 
     pollfd fds[8];
@@ -353,7 +355,7 @@ int main(int argc, char** argv)
                 break;
             RtpPacket p;
             if (parse_rtp(pkt, static_cast<std::size_t>(n), p) != RtpError::Ok ||
-                p.payload_size > kMaxPayload || p.payload_size % (3 * ch) != 0) {
+                p.payload_size > kMaxPayload || p.payload_size % (bytes_per_sample(enc) * ch) != 0) {
                 ++bad;
                 continue;
             }
@@ -362,9 +364,9 @@ int main(int argc, char** argv)
                 continue;
             }
             ++packets;
-            const std::size_t count = p.payload_size / 3;
+            const std::size_t count = p.payload_size / bytes_per_sample(enc);
             const uint32_t frames = static_cast<uint32_t>(count / ch);
-            l24_to_int32(p.payload, count, samples);
+            decode_samples(enc, p.payload, count, samples);
             for (uint32_t f = 0; f < frames; ++f)
                 for (unsigned k = 0; k < kOutChannels; ++k) {
                     // Mono streams go to both outputs.
@@ -469,7 +471,7 @@ int main(int argc, char** argv)
                 } else {
                     frames_played += period;
                     frames_silent += n_in - filled;
-                    int32_to_s16(period_buf, period * kOutChannels, pcm);
+                    int32_to_s16(period_buf, period * kOutChannels, pcm, dither);
                 }
                 const long w = out.write(pcm, period);
                 wrote = true;

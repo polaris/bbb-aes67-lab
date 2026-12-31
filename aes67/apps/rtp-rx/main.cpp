@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include "aes67/l24.hpp"
+#include "aes67/pcm.hpp"
 #include "aes67/linux/clock.hpp"
 #include "aes67/linux/phc.hpp"
 #include "aes67/linux/stream_source.hpp"
@@ -40,7 +41,7 @@ using namespace aes67;
 
 constexpr unsigned kMaxChannels = 8;
 constexpr std::size_t kMaxPayload = 1440; // fits in one Ethernet frame
-constexpr std::size_t kMaxSamples = kMaxPayload / 3;
+constexpr std::size_t kMaxSamples = kMaxPayload / 2; // L16
 // Another SSRC is accepted once the current one was silent this long.
 constexpr uint64_t kSsrcTimeoutMs = 500;
 
@@ -200,8 +201,9 @@ int main(int argc, char** argv)
     std::printf("stream \"%s\": %s:%u, %s/%u/%u, PT %u\n", sdp.session_name.c_str(),
                 sdp.connection_address.c_str(), sdp.port, sdp.encoding.c_str(),
                 sdp.clock_rate, sdp.channels, sdp.payload_type);
-    if (sdp.encoding != "L24" || sdp.channels > kMaxChannels) {
-        std::fprintf(stderr, "rtp-rx: only L24 with up to %u channels\n", kMaxChannels);
+    Encoding enc;
+    if (!parse_encoding(sdp.encoding, enc) || sdp.channels > kMaxChannels) {
+        std::fprintf(stderr, "rtp-rx: only L16 or L24 with up to %u channels\n", kMaxChannels);
         return 1;
     }
     const unsigned ch = sdp.channels;
@@ -270,7 +272,7 @@ int main(int argc, char** argv)
         if (n > 0) {
             RtpPacket p;
             if (parse_rtp(buf, static_cast<std::size_t>(n), p) != RtpError::Ok ||
-                p.payload_size > kMaxPayload || p.payload_size % (3 * ch) != 0) {
+                p.payload_size > kMaxPayload || p.payload_size % (bytes_per_sample(enc) * ch) != 0) {
                 ++bad_packets;
             } else if (p.payload_type != sdp.payload_type ||
                        (have_ssrc && p.ssrc != ssrc && now - last_ssrc_ms < kSsrcTimeoutMs)) {
@@ -292,7 +294,7 @@ int main(int argc, char** argv)
                 have_ssrc = true;
                 ssrc = p.ssrc;
                 last_ssrc_ms = now;
-                const std::size_t count = p.payload_size / 3;
+                const std::size_t count = p.payload_size / bytes_per_sample(enc);
                 const uint32_t frames = static_cast<uint32_t>(count / ch);
                 // Receive time on the PTP time scale.
                 const PtpTime arrival =
@@ -309,7 +311,7 @@ int main(int argc, char** argv)
 
                 if (st == RtpSeqStatus::First || st == RtpSeqStatus::InOrder ||
                     st == RtpSeqStatus::Gap || st == RtpSeqStatus::Resync) {
-                    l24_to_int32(p.payload, count, samples);
+                    decode_samples(enc, p.payload, count, samples);
                     for (std::size_t i = 0; i < count; ++i) {
                         const int32_t a = samples[i] < 0 ? -samples[i] : samples[i];
                         if (a > peak[i % ch])

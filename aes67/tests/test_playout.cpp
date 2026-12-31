@@ -1,6 +1,5 @@
 #include <cstdint>
 
-#include "aes67/l24.hpp"
 #include "aes67/playout.hpp"
 #include "check.hpp"
 
@@ -138,17 +137,6 @@ void test_capacity_rounded()
     CHECK_EQ(b.capacity(), 32u);
 }
 
-void test_s16()
-{
-    const int32_t in[4] = {8388607, -8388608, 256, -1};
-    int16_t out[4];
-    aes67::int32_to_s16(in, 4, out);
-    CHECK_EQ(out[0], 32767);
-    CHECK_EQ(out[1], -32768);
-    CHECK_EQ(out[2], 1);
-    CHECK_EQ(out[3], -1);
-}
-
 } // namespace
 
 int main()
@@ -160,6 +148,5 @@ int main()
     test_shift();
     test_shift_back_drops_far_end();
     test_capacity_rounded();
-    test_s16();
     return test::result();
 }
