@@ -13,9 +13,6 @@ Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, u
   table(
     columns: (1fr, 1.1fr, auto),
     table.header[Punkt][Was zu tun ist][Kap.],
-    table.cell(colspan: 3, text(weight: "bold")[Als Nächstes]),
-    [Lauf über Nacht (14 h)], [Auswerten, ins Laborbuch übernehmen; danach das schon gebaute Image mit dem neuen `irq-prio` einspielen.], [7],
-    [Zwei Beobachtungen nur im Handbuch: PHC-Lesen unter RT, Genauigkeit von `ptp4l` während der Wiedergabe], [Ins Laborbuch übernehmen; die zweite mit und ohne abonnierten Strom vergleichen.], [3],
     table.cell(colspan: 3, text(weight: "bold")[In Schritt 7]),
     [Umfang von AES67], [Abgleich mit dem „AES67 Practical Guide“: L16, Unicast mit SIP, Paketzeiten, Abtastraten, RTCP, Erkennung. Danach die Pflichtteile umsetzen.], [1],
     [Zeitskala ARB], [Prüfen, ob AES67 sie zulässt.], [2],
@@ -31,6 +28,7 @@ Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, u
     [SDP-Änderungen folgen], [`rtp-rx` und `rtp-play` sollen einer neuen Adresse aus SAP folgen.], [7],
     table.cell(colspan: 3, text(weight: "bold")[Beobachten]),
     [PTP unter Last], [Warum Sprünge bei 220 µs statt 123 µs?], [4],
+    [PTP mit abonniertem Strom], [Kommen die Abweichungen wirklich vom Warten am Ausgang des Switches? Mitschnitt per Port-Spiegelung oder Vergleich mit einem Empfänger am Gigabit-Port.], [3],
     [PHY fehlt nach dem Einschalten], [Beim nächsten Auftreten in U-Boot `mdio list` ansehen (Laborbuch, Abschnitt 1).], [5],
   ),
   caption: [Offene Punkte, nach Zeitpunkt geordnet.],

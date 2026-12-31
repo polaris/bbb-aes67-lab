@@ -319,7 +319,7 @@ Standard: Latenz 10 ms, Perioden von 48 Frames, 4 Perioden im ALSA-Puffer, Resyn
     [Mittel von `err` je Sekunde (1 h)], [−0,070 bis +0,037 ms],
     [Sechs Starts hintereinander], [0 verspätete Pakete, 0 Stille],
     [Gerät getrennt und wieder angebunden], [nach 5 s wieder da, danach ohne Stille],
-    [Langzeitlauf über 14 h], [läuft beim Schreiben noch],
+    [Langzeitlauf, 11 h 55 min], [42 916 007 Pakete, 0 verspätet, 0 Stille, 0 Underruns, 0 Resyncs],
   ),
   caption: [Messwerte von `rtp-play`.],
 )

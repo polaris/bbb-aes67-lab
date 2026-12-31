@@ -232,14 +232,14 @@ Programme, die die PTP-Zeit brauchen, sollten deshalb erst nach der Synchronisat
     [Versatz der PHC zum Grandmaster, ohne Last (rms / max)], [38 ns / 113 ns],
     [Laufzeit zum Grandmaster (`delay`)], [7,1 µs],
     [Versatz der PHC unter voller Netzlast (`scp`), rms / max], [131 µs / 363 µs],
-    [Versatz der PHC, während der BBB einen Strom abspielt (Median der Minuten)], [2,2 µs, einzelne Minuten 35 ns],
+    [Versatz der PHC, während der BBB einen Strom abonniert hat, rms (Median der Minuten) / max], [2,3 µs / 32 µs],
     [Versatz der Systemuhr zur PHC (`phc2sys`), ohne RT / mit RT], [26–31 ns / 0,3–5 µs],
     [Gangunterschied des BBB-Quarzes zum AVIO], [etwa 43 ppm, mit der Temperatur 42,7 bis 43,2 ppm],
   ),
   caption: [Genauigkeit der Zeit. Quellen: Laborbuch, Abschnitte 1, 5 und 7; Syslog von `ptp4l` und `phc2sys`.],
 )
 
-Zwei Werte sind erklärungsbedürftig. Unter voller Netzlast wartet die Sync-Nachricht im Switch hinter großen Paketen. Die Rechnung von PTP setzt gleich lange Wege hin und zurück voraus, deshalb hält sie die Wartezeit für einen Versatz der Uhr (Kapitel zum Netz). Während der BBB einen Strom abspielt, wechseln die Minuten zwischen etwa 40 ns und 2 bis 3 µs, vor dem Lauf über Nacht lag der Median bei 39 ns. Woher das kommt, ist noch nicht untersucht.
+Zwei Werte sind erklärungsbedürftig. Unter voller Netzlast wartet die Sync-Nachricht im Switch hinter großen Paketen. Die Rechnung von PTP setzt gleich lange Wege hin und zurück voraus, deshalb hält sie die Wartezeit für einen Versatz der Uhr (Kapitel zum Netz). Hat der BBB einen Strom abonniert, wechseln die Minuten zwischen etwa 40 ns und 2 bis 3 µs. Ein Vergleich in vier Phasen zeigt, dass schon das Abonnement den Unterschied macht: Mit `rtp-rx` allein, ohne Ton und ohne Echtzeitpriorität, liegt der Median bei 2,35 µs, mit `rtp-play` dazu bei 2,39 µs, ohne Abonnement davor und danach bei 36 bis 37 ns. Der AVIO sendet den Strom in allen Phasen, nur der Weg vom Switch zum BBB ändert sich. Vermutlich wartet eine PTP-Nachricht dort ab und zu, bis ein Paket des Stroms fertig gesendet ist. Das dauert etwa 28 µs und passt zu den größten Abweichungen von 23 bis 32 µs. Direkt gemessen ist das nicht. Für die Wiedergabe spielt es keine Rolle, bei 10 ms Latenz gehen einige µs unter (Laborbuch, Abschnitt 7).
 
 #fragen(
   [Welche Uhren gibt es auf dem BBB, und wer stellt welche?],

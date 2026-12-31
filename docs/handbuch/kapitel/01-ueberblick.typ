@@ -12,7 +12,7 @@ Heute kann das System:
 
 - *Empfangen:* `rtp-rx` findet einen Strom über SAP, empfängt ihn, zählt Verluste und misst das Alter jedes Pakets gegen die PTP-Zeit.
 - *Senden:* `rtp-tx` sendet einen eigenen AES67-Strom mit Sinustönen, kündigt ihn per SAP an und wird vom Dante Controller als Sender erkannt.
-- *Abspielen:* `rtp-play` gibt einen Strom über einen USB-Audio-Adapter aus, mit fester Verzögerung zur PTP-Zeit. Eine Stunde lief ohne Aussetzer.
+- *Abspielen:* `rtp-play` gibt einen Strom über einen USB-Audio-Adapter aus, mit fester Verzögerung zur PTP-Zeit. Ein Lauf über fast 12 Stunden hatte keine Aussetzer.
 - *Zeit:* Der BBB folgt dem PTP-Grandmaster mit Hardware-Zeitstempeln. Der Versatz liegt ohne Last bei etwa 40 ns (rms).
 
 === Umfang: welcher Teil von AES67 <kap-ueberblick-umfang>
@@ -82,7 +82,7 @@ Der Weg hat zwei Phasen (@abb-fahrplan). Der BBB ist die Linux-Referenz: Dort en
     [3], [RTP empfangen, `rtp-rx`], [fertig],
     [4], [Zeitbezug: Paketalter, PHC direkt lesen, Neustart des AVIO], [fertig],
     [5], [Senden, `rtp-tx`; dazu PREEMPT_RT und eigene TX-Queues], [fertig],
-    [6], [Wiedergabe über USB-Audio, `rtp-play`], [fertig, Langzeittest läuft],
+    [6], [Wiedergabe über USB-Audio, `rtp-play`], [fertig],
     [7], [Aufräumen und veröffentlichen: Rezept, Dienste, eigenes Repository für den Stack], [offen],
   ),
   caption: [Schritte der Phase 1 (`PLAN-aes67.md`).],
