@@ -1260,6 +1260,54 @@ Gemessen mit 10 ms Latenz:
 
 Die 4 ms im Flug bestätigt `/proc/asound/card0/pcm0p/sub0/status` bei vollem ALSA-Puffer: `delay 384`, `avail 0`, also 192 Frames im Puffer und 192 im USB. Die Reserve von mindestens 1,5 ms und der ALSA-Puffer ließen sich verkleinern. Ausprobiert habe ich das nicht.
 
+### Lauf über 12 Stunden
+
+`rtp-play -f /data/avio.sdp -r 70 -l 10 -d 50400`, Stand von Commit 3d498c5, Netzteil an P1, UCA202 direkt am BBB. Eine Schleife mit normaler Priorität hat jede Minute `dmesg -c` nach `/data` geschrieben. Geplant waren 14 h. Nach 11 h 55 min habe ich den Lauf mit SIGINT beendet, weil der AVIO am USB des PCs hängt und das Herunterfahren des PCs seine Versorgung unterbrochen hätte.
+
+| Größe | Wert |
+| --- | --- |
+| Dauer | 42 916 s (11 h 55 min) |
+| Pakete | 42 916 007, je Sekunde 999 bis 1001, keine Lücke |
+| Verspätet, zu früh, Stille, Underruns, Stillstände, Neuöffnungen, Resyncs | 0 |
+| Kernel-Meldungen | keine |
+| `ratio` nach den ersten 120 s | −42,86 ppm, Streuung 1,37 ppm |
+| Mittel von `err` je Sekunde nach 120 s | −0,095 bis +0,035 ms, Streuung 0,009 ms |
+| `err` je Periode | −0,770 bis +0,228 ms, über +0,06 ms nur in den ersten 5 s |
+| Füllstand des Puffers | nie unter 1,06 ms |
+| ALSA-Verzögerung | 7,00 ms in jeder Sekunde außer der ersten |
+
+Gegenprobe gegen PTP: In allen 72 Zehn-Minuten-Fenstern stimmt das Mittel von −`ratio` mit dem `freq`-Wert von ptp4l auf ±0,04 ppm überein. Beide messen denselben Quarz des BBB gegen den AVIO, ptp4l über Zeitstempel, `rtp-play` über den Füllstand. Der Quarz ging über den Tag zwischen 42,75 und 43,10 ppm vor. Auch die Schlusszeile passt: 2 060 056 464 Frames abgespielt, aber nur 42 916 007 × 48 = 2 059 968 336 empfangen. Die 88 128 Frames Unterschied (1,84 s, 42,8 ppm) hat der Resampler erzeugt.
+
+Rohdaten auf dem Board: `/data/night.log`, `/data/night-syslog.log` (Meldungen von ptp4l und phc2sys), `/data/night-kmsg.log` (leer).
+
+### PTP während der Wiedergabe
+
+ptp4l und phc2sys melden alle 64 s eine Zusammenfassung. Aus dem Syslog der Nacht:
+
+| | ptp4l rms (Median) | Anteil über 1 µs | größte Abweichung | phc2sys rms (Median) |
+| --- | --- | --- | --- | --- |
+| während des Laufs (670 Werte) | 2,3 µs | 61 % | 32 µs | 3,7 µs |
+| 4 min nach dem Ende | 35–37 ns | 0 % | 0,1 µs | 114–143 ns |
+
+Während des Laufs streute auch die gemessene Laufzeit bis ±1,8 µs innerhalb einer Minute, danach ±8 ns. Die schlechten Minuten kommen in Gruppen von 1, 2 oder 4 Minuten, dazwischen liegt fast immer genau eine gute Minute.
+
+Gegenprobe am 31.12. mit dem neuen Image: vier Phasen zu je 10 min, jeweils ohne das erste 64-s-Fenster nach dem Wechsel (Skript `/data/ptp-test.sh`, Zeitpunkte in `/data/ptp-test.log`):
+
+| Phase | ptp4l rms (Median) | Fenster über 1 µs | größte Abweichung |
+| --- | --- | --- | --- |
+| A: nichts abonniert | 37 ns | 0 von 9 | 0,12 µs |
+| B: nur `rtp-rx -o ""`, ohne RT und ohne Ton | 2,35 µs | 6 von 8 | 23 µs |
+| C: `rtp-rx` und `rtp-play` | 2,39 µs | 5 von 9 | 26 µs |
+| D: nichts abonniert | 36 ns | 0 von 8 | 0,12 µs |
+
+Das Abonnement allein macht den Unterschied, `rtp-play` mit seiner Echtzeitlast fügt nichts hinzu. Der AVIO sendet den Strom in allen Phasen. Abonniert der BBB ihn, leitet der SG250 ihn nur zusätzlich auf den Port des BBB. Die Ursache liegt also auf dem Weg vom Switch zum BBB. ptp4l rechnet mit Zeitstempeln aus der Hardware, Wartezeiten im BBB hinter dem MAC zählen deshalb nicht.
+
+Naheliegende Erklärung, aber nicht direkt gemessen: Eine PTP-Nachricht wartet am Ausgang des Switches ab und zu, bis ein Paket des Stroms fertig gesendet ist. Ein Paket mit 1 ms Audio ist 346 Byte lang und braucht bei 100 Mbit/s etwa 28 µs. Das passt zu den größten Abweichungen von 23 und 26 µs. QoS hilft dagegen nicht: Ein Paket, das schon gesendet wird, kann der Switch nicht unterbrechen. Bei 1 Gbit/s wäre die Wartezeit zehnmal kürzer, der BBB kann aber nur 100 Mbit/s.
+
+Bei phc2sys kommt unter PREEMPT_RT das Fenster beim Lesen der PHC dazu (`PTP_SYS_OFFSET_EXTENDED`): etwa 20 µs statt 0,58 µs ohne RT.
+
+Für die Wiedergabe spielt das keine Rolle. Abweichungen von einigen µs gehen bei 10 ms Latenz unter.
+
 ### Stolpersteine
 
 - **Stillstand und Watchdog.** Im ersten Lauf über eine Stunde nahm ALSA nach 178 s keine Daten mehr an. `poll()` meldete ALSA weiter als bereit, `avail` blieb aber unter einer Periode. `rtp-play` lief mit FIFO 70 ohne Pause im Kreis und verdrängte die Netz-IRQ-Threads und `watchdogd` (beide FIFO 50), erst recht ssh mit normaler Priorität. Nach 60 s setzte der Watchdog das Board zurück (`omap_wdt: initial timeout 60 sec`). Seitdem erkennt `rtp-play` einen Stillstand nach 100 ms, meldet den ALSA-Zustand und startet die Ausgabe neu. Meldet ALSA mehr als zehnmal hintereinander „bereit“, ohne dass geschrieben wird, wartet es 1 ms. Die Kernel-Meldungen dieses Falls waren nach dem Neustart weg, weil `/var/log` im RAM liegt. Vermutlich war es derselbe VBUS-Einbruch wie im Abschnitt „Stromversorgung und VBUS“.
@@ -1270,6 +1318,7 @@ Die 4 ms im Flug bestätigt `/proc/asound/card0/pcm0p/sub0/status` bei vollem AL
 
 - Ob der Stillstand nach 178 s im ersten Lauf ebenfalls ein VBUS-Einbruch war. Die Logs sind verloren.
 - Das Einschwingen des Reglers nach dem Start (`err` bis etwa 0,2 ms). Idee, nicht ausprobiert: Beim UCA202 hängt der Takt am Quarz des BBB, dessen Abweichung phc2sys schon als Frequenzkorrektur der Systemuhr eingestellt hat (`adjtimex`). Dieser Wert wäre ein guter Startwert für das Integral.
+- Ob die PTP-Abweichungen mit abonniertem Strom wirklich vom Warten am Ausgang des Switches kommen. Prüfen ließe sich das mit einem Mitschnitt per Port-Spiegelung oder mit einem Empfänger am Gigabit-Port zum Vergleich.
 - Kürzen auf 16 Bit ohne Dither.
 - Ein besserer Resampler für hohe Frequenzen.
 - Aufgabe 7: die Verzögerung zwischen dem Ausgang des AVIO und dem des Adapters mit einem Oszilloskop messen.

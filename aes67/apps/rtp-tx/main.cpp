@@ -6,7 +6,9 @@
 // epoch). It is sent when the PTP clock reaches the time of sample
 // n+48, i.e. once all its samples "exist", like a device that records
 // audio. The PTP time comes from the PHC: rtp-tx measures
-// CLOCK_REALTIME - PHC once per second and sleeps on CLOCK_REALTIME.
+// CLOCK_REALTIME - PHC once per second, computes the send time on
+// CLOCK_REALTIME and sleeps until then with clock_nanosleep on
+// CLOCK_MONOTONIC (see the comment at StepDetector in main()).
 //
 //   rtp-tx [-i eth0] [-n name] [-a group] [-c channels] [-f Hz] [-l dBFS]
 //          [-d seconds] [-r prio] [-L]
@@ -341,7 +343,7 @@ int main(int argc, char** argv)
 
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     struct sigaction sa {};
-    sa.sa_handler = on_signal; // no SA_RESTART: read() returns with EINTR
+    sa.sa_handler = on_signal; // no SA_RESTART: clock_nanosleep() returns EINTR
     sigaction(SIGINT, &sa, nullptr);
     sigaction(SIGTERM, &sa, nullptr);
 

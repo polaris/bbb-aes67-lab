@@ -6,8 +6,8 @@ Der BeagleBone ist dabei die Linux-Referenz. Grundlage sind die Abschnitte 11 bi
 
 ## Spielregeln
 
-- Arbeit im Git-Branch `aes67`. `master` enthält den Stand mit PTP und SWUpdate (Schritte 1 bis 8 aus `PLAN-swupdate.md`).
-- Der Code liegt im Verzeichnis `aes67/` dieses Repos. Ob er ein eigenes Repository bekommt, entscheidet Schritt 7.
+- Arbeit auf `master`. Bis zum 31.12.2026 lief sie im Branch `aes67`, der jetzt keine neuen Commits mehr bekommt. Der Stand mit PTP und SWUpdate (Schritte 1 bis 8 aus `PLAN-swupdate.md`) ist darin enthalten.
+- Der Code liegt im Verzeichnis `aes67/` dieses Repos. Zu Beginn von Schritt 7 zieht er mit seiner Geschichte in ein eigenes Repository um.
 - Aufbau des Codes:
   - `aes67/core/`: SAP, SDP, RTP, L24, Zeitrechnung. Portables C++17 ohne Header des Betriebssystems, ohne Exceptions, ohne RTTI. Im Paketpfad keine Speicheranforderung. Der Kern bekommt Puffer und Zeitstempel, keine Sockets.
   - `aes67/platform/linux/`: Sockets, Uhren, ALSA. So dünn wie möglich.
@@ -217,20 +217,24 @@ Lernfragen:
 
 ## Schritt 7: Aufräumen und veröffentlichen
 
-- **Was:** Den Stack als Rezept ins Image bringen, Empfänger und Sender als Dienste starten, Repository und Anleitung vorzeigbar machen.
+- **Was:** Den Stack in ein eigenes Repository auslagern, als Rezept ins Image bringen, Empfänger und Sender als Dienste starten, Repository und Anleitung vorzeigbar machen.
 - **Ziel:** Ein frisch beschriebenes Board empfängt und sendet nach dem Einschalten ohne Handarbeit. Das Ergebnis eignet sich als Portfolio-Stück.
-- **Am Ende:** Ein Update per SWUpdate bringt den Stack aufs Board. README, Lizenz und Anleitung sind fertig.
+- **Am Ende:** Der Stack hat ein eigenes Repository, das Rezept holt ihn per Git. Die Lücken zu AES67 sind geklärt, die Pflichtteile umgesetzt. Ein Update per SWUpdate bringt den Stack aufs Board. README, Lizenz und Anleitung sind fertig.
 - **Warum an dieser Stelle:** Erst wenn klar ist, was der Stack können muss, lohnen sich Rezept, Dienst und Konfiguration.
 
 Lesen:
+- Dokumentation von `git filter-repo`: Option `--subdirectory-filter`.
+- „AES67 Practical Guide“ von RAVENNA: Kodierung, Paketzeiten, Unicast und SIP. Wenn möglich die Norm AES67 selbst.
 - Yocto-Dokumentation, Reference Manual: Klasse `cmake`.
 - Yocto-Dokumentation, Development Tasks Manual: „Writing a New Recipe“, Abschnitt zum Holen aus Git.
 
 Aufgaben:
-1. Entscheiden, ob der Stack ein eigenes Repository bekommt. Dafür spricht: Das Rezept holt ihn per Git, und später kann ihn ein Zephyr-Modul einbinden.
-2. Rezept in `meta-bbb` mit `inherit cmake`, Init-Skript und Konfigurationsdatei (welcher Strom, welche Latenz).
-3. Image bauen und per SWUpdate einspielen.
-4. README, Lizenz, `docs/aes67.md` fertigstellen. Entscheiden, was öffentlich auf GitHub kommt.
+1. Den Stack in ein eigenes Repository auslagern, mit seiner Geschichte (`git filter-repo --subdirectory-filter aes67`). Gründe: Das Rezept holt ihn per Git, und später bindet ihn ein Zephyr-Modul ein, ohne die Yocto-Teile mitzuziehen. In diesem Repository bleiben die Yocto-Layer, die Anleitung und das Laborbuch.
+2. Abgleich mit AES67: Anhand des „AES67 Practical Guide“ klären, welche der fehlenden Teile Pflicht und welche optional sind: L16, Unicast mit SIP, Paketzeiten außer 1 ms, Abtastraten außer 48 kHz, RTCP, Erkennung jenseits von SAP. Die Liste mit dem Stand der Prüfung steht im Handbuch, Kapitel 1.
+3. Vor dem Umsetzen entscheiden, ob `rtp-play` als Dienst die Statistik nach RFC 3550 (Verlust, Jitter) und den Umgang mit SSRC-Wechseln von `rtp-rx` übernimmt, oder ob `rtp-rx` ein Werkzeug zur Diagnose bleibt. Danach die Pflichtteile umsetzen, vermutlich zuerst L16 und Unicast.
+4. Rezept in `meta-bbb` mit `inherit cmake`, Init-Skript und Konfigurationsdatei (welcher Strom, welche Latenz).
+5. Image bauen und per SWUpdate einspielen.
+6. README, Lizenz, `docs/aes67.md` fertigstellen. Entscheiden, was öffentlich auf GitHub kommt.
 
 Prüfen: Nach einem Kaltstart mit dem neuen Image empfängt und sendet das Board, ohne dass du dich anmeldest.
 
@@ -240,7 +244,7 @@ Lernfragen:
 
 ## Ausblick: Zephyr auf dem STM32
 
-Ein eigener Plan, wenn Schritt 7 fertig ist. Vorab zu klären:
+Ein eigener Plan, wenn Schritt 7 fertig ist. Der Stack kommt dort als Zephyr-Modul aus seinem eigenen Repository. Vorab zu klären:
 - Board: ein STM32 mit Ethernet-MAC und PTP-Zeitstempeln, das Zephyr gut unterstützt.
 - PTP: Zephyr bringt gPTP und einen PTP-Stack nach IEEE 1588 mit. Prüfen, ob er das AES67-Profil abdeckt (Domäne, Intervalle, UDP über IPv4).
 - Audio: Codec über I2S/SAI. Der Takt dafür kann an PTP gekoppelt werden, anders als beim USB-Adapter.
