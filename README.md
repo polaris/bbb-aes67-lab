@@ -37,7 +37,7 @@ The stack covers the part of AES67 that Dante uses in AES67 mode, not the whole 
 - Multicast only, no unicast and no SIP. Discovery through SAP only. No RTCP.
 - Playback is 2 channels at 16 bit, because of the adapter used here.
 - Tested only against a Dante AVIO USB and its own sender.
-- The programs are copied to the board and started by hand. A recipe and services are the next step.
+- The image contains the stack (recipe `polenta-aes67`) and starts `rtp-play` at boot (`rtp-play-service`, settings in `/etc/default/rtp-play`, own values in `/data/rtp-play.conf`). `rtp-tx` is still started by hand.
 
 The image is meant for development. If you follow the guide, root has no password and updates are not signed. Do not use it on an untrusted network.
 
@@ -109,7 +109,7 @@ The documentation is in German.
 
 ## Next steps
 
-1. A Yocto recipe for the stack, and services that start at boot. The stack already has its own repository.
+1. A service for `rtp-tx`. The stack has its own repository and recipe, and `rtp-play` already starts at boot.
 2. Check the gaps against the AES67 standard and fill the mandatory ones.
 3. Port the core to Zephyr on an STM32 with Ethernet and PTP timestamps.
 

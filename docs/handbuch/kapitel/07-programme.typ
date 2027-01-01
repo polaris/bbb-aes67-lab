@@ -264,7 +264,7 @@ Der UCA202 nimmt nur 16 Bit an. Schneidet man die unteren 8 Bit einfach ab, hän
 
 Der Puffer (`core/playout.hpp`) ist ein Ring mit 8192 Frames. Ein Paket landet an der Stelle seines Zeitstempels modulo 8192. Weil 8192 eine Zweierpotenz ist, bleibt diese Stelle auch beim Überlauf des Zeitstempels bei 2#super[32] stetig. Was gelesen wird, wird geleert. Bleibt ein Paket aus, kommt an seiner Stelle Stille heraus, ohne dass jemand sie einfügen muss. Ein Feld mit Flags merkt sich, welche Frames Daten haben. Daraus zählt `rtp-play` die stillen Frames, und die Anlaufphase prüft, ob die nächste Periode vollständig ist.
 
-=== Zustände
+=== Zustände <kap-programme-play-zustaende>
 
 #figure(
   diagram(
@@ -344,11 +344,11 @@ Zwei Schutzmaßnahmen kamen nach einem Test mit absichtlich gestörtem USB dazu.
 === Optionen und Messwerte
 
 ```
-/data/rtp-play [-i eth0] [-n name | -f file.sdp] [-D hw:CODEC] [-l ms] [-c first]
-               [-P frames] [-B periods] [-R ms] [-T s] [-d seconds] [-r prio]
+rtp-play [-i eth0] [-n name | -f file.sdp] [-D hw:CODEC] [-l ms] [-c first]
+         [-P frames] [-B periods] [-R ms] [-T s] [-d seconds] [-r prio]
 ```
 
-Standard: Latenz 10 ms, Perioden von 48 Frames, 4 Perioden im ALSA-Puffer, Resync ab 10 ms, Zeitkonstante des Reglers 10 s (`-T 0` schaltet ihn ab). Auf dem Board läuft `rtp-play` mit `-r 70`. `-c` wählt den ersten von zwei Kanälen, bei einem Strom mit 8 Kanälen etwa `-c 6` für die Kanäle 7 und 8.
+Standard: Latenz 10 ms, Perioden von 48 Frames, 4 Perioden im ALSA-Puffer, Resync ab 10 ms, Zeitkonstante des Reglers 10 s (`-T 0` schaltet ihn ab). Auf dem Board läuft `rtp-play` mit `-r 70`, seit Image 0.3.0 als Dienst, der es beim Booten startet und nach einem Ende neu startet (@kap-plattform-dienst). `-c` wählt den ersten von zwei Kanälen, bei einem Strom mit 8 Kanälen etwa `-c 6` für die Kanäle 7 und 8.
 
 *Latenz und Paketzeit.* Ein Paket ist bei der Ankunft schon so alt wie seine Paketzeit, dazu kommen etwa 7 ms in ALSA und USB. Die Latenz muss deshalb größer sein als Paketzeit + 7 ms, mit etwas Reserve. Bei 1 ms reichen die 10 ms der Voreinstellung. Bei 4 ms waren 12 ms zu wenig (1486 von 5003 Paketen teilweise verspätet), 20 ms gingen fehlerfrei. Eine Warnung beim Start fehlt noch.
 
@@ -367,6 +367,7 @@ Standard: Latenz 10 ms, Perioden von 48 Frames, 4 Perioden im ALSA-Puffer, Resyn
     [250 und 333 µs, Sender auf demselben Board], [Underruns, Stille, Resyncs (@kap-echtzeit)],
     [Neustart des Senders (neue SSRC)], [Wechsel nach 1,06 s Stille, 0 verspätet, 0 Underruns, kein Resync],
     [Zweiter Sender auf derselben Adresse], [alle 5999 fremden Pakete abgewiesen],
+    [Als Dienst nach dem Booten, 149 s], [19 Pakete verloren in den ersten Sekunden, danach keines; 0 Underruns],
   ),
   caption: [Messwerte von `rtp-play`.],
 )

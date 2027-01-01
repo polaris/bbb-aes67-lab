@@ -42,8 +42,8 @@ Schritt 7 macht aus dem Labor ein vorzeigbares System. Am Ende soll ein frisch b
 + Den Stack mit seiner Geschichte in ein eigenes Repository auslagern. Erledigt: `polenta-aes67` auf GitHub. `git filter-repo` hat nur den Ordner `aes67/` und die Konformitätsliste behalten, mit den 16 Commits, die sie ändern; der Ordner wurde zur neuen Wurzel. Im Labor steht an seiner Stelle ein Submodul am selben Pfad.
 + Abgleich mit AES67: Was fehlt, ist es Pflicht oder optional? Erledigt, das Ergebnis steht in `aes67/docs/aes67-konformitaet.md`. L16 ist umgesetzt, Unicast mit SIP zurückgestellt.
 + Entscheiden, was `rtp-play` als Dienst von `rtp-rx` übernimmt. Erledigt: den SSRC-Filter und die Zählung der Verluste, beide als Module im Kern; `rtp-rx` bleibt Diagnosewerkzeug.
-+ Ein Rezept in `meta-bbb` mit `inherit cmake`, Init-Skript und Konfigurationsdatei (welcher Strom, welche Latenz). Das Rezept ist fertig (@kap-plattform-rezept), das Image 0.2.0 mit dem Stack läuft auf dem Board; Init-Skript und Konfiguration fehlen noch.
-+ Image bauen und per SWUpdate einspielen.
++ Ein Rezept in `meta-bbb` mit `inherit cmake`, Init-Skript und Konfigurationsdatei (welcher Strom, welche Latenz). Erledigt: Das Rezept bringt den Stack ins Image (@kap-plattform-rezept), ein zweites startet `rtp-play` als Dienst mit Einstellungen in `/etc/default/rtp-play` und `/data/rtp-play.conf` (@kap-plattform-dienst). Ein Dienst für `rtp-tx` fehlt noch.
++ Image bauen und per SWUpdate einspielen. Erledigt mit 0.2.0 und 0.3.0. Offen ist der Kaltstart: Ausschalten, Einschalten, ohne Anmeldung hören.
 + README, Lizenz und Anleitung fertigstellen; entscheiden, was öffentlich auf GitHub kommt.
 
 #figure(

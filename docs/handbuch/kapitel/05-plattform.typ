@@ -116,13 +116,14 @@ Die Kommandozeile setzt das Bootskript: `console=ttyS0,115200 panic=5 omap_wdt.e
     [`eth-queues`, `irq-prio`], [Eigene Init-Skripte: TX-Queues, Prioritäten der Interrupt-Threads.],
     [`alsa-utils`, `kernel-module-snd-usb-audio`], [Audio über USB.],
     [`polenta-aes67`], [Der Stack: `sap-list`, `rtp-rx`, `rtp-play`, `rtp-tx`, `clock-info` in `/usr/bin` (@kap-plattform-rezept).],
+    [`rtp-play-service`], [Startet `rtp-play` beim Booten und hält es am Laufen (@kap-plattform-dienst).],
     [`swupdate`, `swupdate-www`, `u-boot-env`, `libubootenv-bin`, `hwrevision`, `swupdate-ab-select`, `update-confirm`], [Updates (aus `meta-bbb-swupdate`).],
     [`ssh-server-dropbear`, `tools-debug`], [Zugang und `gdbserver` (aus `local.inc`).],
   ),
   caption: [Was `bbb-image` zu `core-image-minimal` hinzufügt.],
 )
 
-Das Modul für USB-Audio muss ausdrücklich in die Liste. Die Maschine empfiehlt zwar `kernel-modules`, das wirkt aber nur über `packagegroup-base`, und die ist in `core-image-minimal` nicht enthalten. Die Version des Images steht in `/etc/bbb-version` (`BBB_VERSION` in `meta-bbb/conf/layer.conf`). 0.2.0 ist die erste mit dem Stack im Image.
+Das Modul für USB-Audio muss ausdrücklich in die Liste. Die Maschine empfiehlt zwar `kernel-modules`, das wirkt aber nur über `packagegroup-base`, und die ist in `core-image-minimal` nicht enthalten. Die Version des Images steht in `/etc/bbb-version` (`BBB_VERSION` in `meta-bbb/conf/layer.conf`). 0.2.0 ist die erste mit dem Stack im Image, 0.3.0 die erste, die `rtp-play` als Dienst startet.
 
 Das System startet mit `sysvinit`. Die Skripte in `/etc/init.d` laufen im Runlevel 5 nach ihren Namen sortiert:
 
@@ -136,6 +137,7 @@ Das System startet mit `sysvinit`. Die Skripte in `/etc/init.d` laufen im Runlev
     [`S16irq-prio`], [USB und USB-DMA auf SCHED_FIFO 80 (einmalig).],
     [`S20ptp4l`, `S20syslog`], [PTP-Client mit FIFO 40; Syslog in `/var/log` (RAM).],
     [`S30phc2sys`], [Systemuhr nach der PHC, FIFO 40.],
+    [`S40rtp-play`], [Wiedergabe als Dienst; `rtp-play` selbst mit FIFO 70 (@kap-plattform-dienst).],
     [`S70swupdate`], [Update-Server.],
     [`S99update-confirm`], [Bestätigt ein frisch eingespieltes Update.],
   ),
@@ -186,6 +188,70 @@ Yocto teilt das Ergebnis in Pakete. `polenta-aes67` enthält die fünf Programme
 )
 
 Die Programme unter `/usr/bin` findet die Shell über `PATH`. Neuere Stände aus der Entwicklung liegen weiter unter `/data` und werden mit vollem Pfad gestartet, also `/data/rtp-play`. So ist immer klar, welcher Stand läuft.
+
+== Der Dienst rtp-play <kap-plattform-dienst>
+
+Ein frisch gestartetes Board soll ohne Anmeldung abspielen. Das Rezept `meta-bbb/recipes-multimedia/rtp-play-service` bringt dafür drei Dateien ins Image:
+
+#figure(
+  table(
+    columns: (auto, 1fr),
+    table.header[Datei][Aufgabe],
+    [`/etc/init.d/rtp-play`], [Init-Skript mit `start`, `stop`, `restart` und `status`. Startet als S40 nach `ptp4l` und `phc2sys`, stoppt als K15, solange Netz und PTP noch laufen.],
+    [`/usr/libexec/rtp-play-service`], [Startet `rtp-play` mit den Einstellungen und nach einem Ende 5 s später neu. Verteilt die Ausgabe auf Syslog und Statusdatei.],
+    [`/etc/default/rtp-play`], [Voreinstellungen. Eine Datei `/data/rtp-play.conf` wird danach gelesen und überschreibt einzelne Werte.],
+  ),
+  caption: [Die Dateien des Dienstes.],
+)
+
+Die Einstellungen sind Shell-Variablen, die `rtp-play-service` in Optionen übersetzt:
+
+#figure(
+  table(
+    columns: (auto, auto, 1fr),
+    table.header[Variable][Voreinstellung][Bedeutung],
+    [`RTP_PLAY_ENABLED`], [`yes`], [Alles andere schaltet den Dienst ab.],
+    [`RTP_PLAY_NAME`], [`AVIO`], [Erster SAP-Strom, dessen Name den Text enthält (`-n`).],
+    [`RTP_PLAY_SDP`], [leer], [SDP aus einer Datei (`-f`); hat Vorrang vor dem Namen.],
+    [`RTP_PLAY_DEVICE`], [`hw:CODEC`], [ALSA-Gerät (`-D`).],
+    [`RTP_PLAY_LATENCY_MS`], [`10`], [Latenz (`-l`).],
+    [`RTP_PLAY_CHANNEL`], [`0`], [Erster Kanal des Stroms (`-c`).],
+    [`RTP_PLAY_PRIO`], [`70`], [SCHED_FIFO (`-r`), über den Interrupt-Threads, unter USB.],
+    [`RTP_PLAY_IFACE`], [`eth0`], [Netzwerkschnittstelle (`-i`).],
+    [`RTP_PLAY_ARGS`], [leer], [Weitere Optionen, etwa `-T 10`.],
+    [`RTP_PLAY_BIN`], [`/usr/bin/rtp-play`], [Das Programm; zum Ausprobieren etwa `/data/rtp-play`.],
+  ),
+  caption: [Einstellungen in `/etc/default/rtp-play` und `/data/rtp-play.conf`.],
+)
+
+*Neu starten.* `rtp-play` beendet sich, wenn nach 70 s keine passende SAP-Ankündigung kam, wenn sich das ALSA-Gerät nicht öffnen lässt oder die PHC fehlt. Beim Booten kann jedes davon eintreten: Der AVIO startet vielleicht später, der Adapter steckt nicht. `rtp-play-service` startet es deshalb nach 5 s neu, so lange, bis der Dienst gestoppt wird. Was während des Laufs passiert, etwa ein verlorenes Gerät oder ein neuer Sender, regelt `rtp-play` selbst (@kap-programme-play-zustaende).
+
+*Ausgabe.* `rtp-play` schreibt jede Sekunde eine Statuszeile und eine Zeile für jedes Ereignis. Statuszeilen beginnen mit `[`. `rtp-play-service` liest die Ausgabe über eine Named Pipe und schreibt die Statuszeile nach `/var/run/rtp-play.status`, die Ereignisse mit `logger` ins Syslog. 86 400 Statuszeilen am Tag würden das Syslog im RAM füllen und die Meldungen von `ptp4l` verdrängen. `/etc/init.d/rtp-play status` zeigt die letzte Statuszeile.
+
+*Stoppen.* `stop` schickt TERM an `rtp-play-service`, das Skript gibt es an `rtp-play` weiter. Zwei Stolpersteine der Shell: Sie führt einen Trap erst aus, wenn der laufende Befehl fertig ist. Ein `sleep 5` in der Wartezeit hätte das Stoppen um bis zu 5 s verzögert; `sleep 5 & wait` lässt sich dagegen sofort unterbrechen. Und das Signal bricht auch das `read` ab, das gerade auf die nächste Zeile wartet. Ohne Gegenmittel fehlte die Zusammenfassung, die `rtp-play` beim Beenden schreibt; das Skript liest deshalb weiter, bis `rtp-play` wirklich beendet ist. `stop` braucht so 0,2 bis 0,3 s.
+
+#entscheidung(
+  [Neustart im Skript, Einstellungen in zwei Dateien],
+  lage: [`rtp-play` soll beim Booten starten, nach einem Fehler wieder anlaufen, und die Einstellungen sollen ein Update überleben.],
+  optionen: [Neustart durch `init` (`respawn` in `/etc/inittab`); durch ein Überwachungsskript; `rtp-play` selbst warten und wiederholen lassen. Einstellungen nur in `/etc`, nur in `/data` oder in beiden.],
+  wahl: [Ein kleines Skript startet neu, das Init-Skript folgt dem Muster der anderen Dienste. Voreinstellungen in `/etc/default/rtp-play` (Image), eigene Werte in `/data/rtp-play.conf`.],
+  beleg: [Das Skript fängt jeden Grund für ein Ende ab, auch einen Absturz, und lässt sich mit `start` und `stop` steuern wie alles andere. `respawn` in `inittab` passt nicht zu den übrigen Init-Skripten und pausiert nach zu schnellen Neustarts 5 min. Voreinstellungen im Image kommen mit jedem Update mit; `/data` überlebt das Update.],
+)
+
+Getestet auf dem Board (0.3.0):
+
+#figure(
+  table(
+    columns: (1fr, auto),
+    table.header[Fall][Ergebnis],
+    [Start beim Booten], [spielt nach dem Einrasten von PTP, FIFO 70; 19 Pakete verloren in den ersten Sekunden, danach in 149 s keines],
+    [`rtp-play` mit `kill -9` beendet], [nach 5 s neu gestartet, spielt wieder],
+    [Kein Gerät (`hw:NONE`)], [alle 5 s ein Versuch, Meldung im Syslog],
+    [`stop` beim Abspielen, beim Warten auf SAP, in der Wartezeit], [0,2 bis 0,3 s, Zusammenfassung im Syslog, keine Reste],
+    [`RTP_PLAY_ENABLED=no`], [startet nicht],
+  ),
+  caption: [Tests des Dienstes.],
+)
 
 == Partitionen, Start und Updates
 
@@ -318,4 +384,5 @@ BusyBox stellt die meisten Grundbefehle. Einige Optionen fehlen, etwa `timeout`,
   [Warum ändert sich nach jedem Update der SSH-Schlüssel des Boards?],
   [Wann braucht es ein neues SDK?],
   [Warum baut das Rezept einen festen Commit und nicht immer den neuesten?],
+  [Warum liegen die Einstellungen von `rtp-play` in zwei Dateien?],
 )

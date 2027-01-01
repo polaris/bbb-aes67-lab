@@ -50,8 +50,9 @@ Dieses Kapitel sammelt zum Nachschlagen, was die übrigen Kapitel ausführlich e
     table.cell(colspan: 4, text(weight: "bold")[Repositories]),
     [E27], [Stack als eigenes Repository `polenta-aes67`, mit Historie, im Labor als Submodul am alten Pfad `aes67/`.], [Rezept und später Zephyr holen den Stack, ohne die Yocto-Teile; alle Pfade im Labor bleiben gültig.], [1, 10],
     [E28], [Rezept `polenta-aes67` mit festem `SRCREV`, gleich dem Stand des Submoduls.], [Reproduzierbare Images; ein neuer Stand des Stacks ist eine bewusste Änderung.], [5],
+    [E29], [`rtp-play` als Dienst: Init-Skript, Skript mit Neustart, Voreinstellungen im Image und eigene Werte in `/data`.], [Fängt jeden Grund für ein Ende ab; Einstellungen überleben Updates; Syslog bleibt klein.], [5],
   ),
-  caption: [Alle Entscheidungen. Die mit eigenem Kasten in den Kapiteln: E2, E5 bis E7, E9, E11, E13 bis E16, E21, E22, E28.],
+  caption: [Alle Entscheidungen. Die mit eigenem Kasten in den Kapiteln: E2, E5 bis E7, E9, E11, E13 bis E16, E21, E22, E28, E29.],
 )
 
 == Funde
@@ -102,8 +103,9 @@ Stand: *gelöst* heißt, eine Änderung behebt die Ursache. *Umgangen* heißt, d
     [`core-image-minimal` installiert keine Kernel-Module.], [Modul ausdrücklich ins Image.], [gelöst], [5],
     [Jede Seite A und B hat ihren eigenen SSH-Schlüssel.], [Eigene `known_hosts` beim Entwickeln.], [umgangen], [5],
     [`/var/log` liegt im RAM.], [Meldungen sind nach einem Neustart weg.], [Wissen], [5],
-    [Beim Update auf 0.2.0 sendete die serielle Konsole nicht mehr (Sendezähler stand, Breaks am Empfang). Alles, was nach `/dev/console` schrieb, blieb hängen: zuerst der Webserver von SWUpdate, dann der Neustart bei `stty onlcr`.], [SWUpdate von Hand neu gestartet, Neustart per SysRq `s`, `u`, `b`. Nach dem Neustart sendet die Konsole wieder.], [offen], [5],
+    [Beim Update auf 0.2.0 sendete die serielle Konsole nicht mehr (Sendezähler stand, Breaks am Empfang). Alles, was nach `/dev/console` schrieb, blieb hängen: zuerst der Webserver von SWUpdate, dann der Neustart bei `stty onlcr`.], [SWUpdate von Hand neu gestartet, Neustart per SysRq `s`, `u`, `b`. Nach dem Neustart sendet die Konsole wieder. Der USB-Seriell-Adapter steckte, aber kein Programm hatte ihn geöffnet; jemand hat dabei die Kabel angefasst.], [offen], [5],
     [Direkt nach dem Ende von `rtp-rx` gestartet, bekam `rtp-play` nach 2,4 s keine Pakete mehr.], [Vermutlich verarbeitete der Switch das IGMP-Leave von `rtp-rx` nach dem Join von `rtp-play`. Mit 5 s Pause 0 Verluste.], [offen], [4],
+    [Als Dienst nach dem Booten verlor `rtp-play` in den ersten Sekunden 19 Pakete, danach keines.], [Von Hand gestartet 0. Ursache nicht untersucht; vermutlich Last beim Booten oder der Beitritt zur Gruppe.], [offen], [5],
     [Der Abspielpuffer verlor beim Überlauf des Zeitstempels den Anschluss.], [Kapazität als Zweierpotenz; gefunden durch einen Test.], [gelöst], [6],
     table.cell(colspan: 4, text(weight: "bold")[AES67]),
     [Der Stack deckte nur den Teil von AES67 ab, den Dante braucht.], [Abgleich mit Quellen zur Norm: L16 ist nachgerüstet, Unicast mit SIP fehlt noch.], [offen], [1],

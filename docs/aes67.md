@@ -1411,6 +1411,31 @@ Entscheidung: fester `SRCREV` statt `AUTOREV` oder `externalsrc`. Dasselbe Labor
 
 Zwei Funde dabei:
 
-- **Update hing an der seriellen Konsole.** Der erste Upload blieb stehen: Der Webserver von SWUpdate lief mit 100 % CPU, auf die freie Partition wurde nichts geschrieben. `stop` beendete ihn nicht; erst `kill -9` und ein Neustart des Dienstes halfen, danach ging der Upload in 8 s durch. Der anschließende Neustart blieb in `rc 6` bei `stty onlcr` hängen (`set_termios` wartet, bis die Ausgabe leer ist). Die UART sendete nicht mehr: Der Zähler in `/proc/tty/driver/serial` stand bei `tx:7901`, am Empfang liefen Breaks ein (`brk:245`, jeder löst eine SysRq-Hilfe aus). `tcflow(TCOON)` half nicht, es war also kein XOFF. Der Neustart ging dann per SysRq `s`, `u`, `b`. Ursache offen; Kandidaten sind die Empfangsleitung des seriellen Adapters und der Treiber der UART unter RT.
+- **Update hing an der seriellen Konsole.** Der erste Upload blieb stehen: Der Webserver von SWUpdate lief mit 100 % CPU, auf die freie Partition wurde nichts geschrieben. `stop` beendete ihn nicht; erst `kill -9` und ein Neustart des Dienstes halfen, danach ging der Upload in 8 s durch. Der anschließende Neustart blieb in `rc 6` bei `stty onlcr` hängen (`set_termios` wartet, bis die Ausgabe leer ist). Die UART sendete nicht mehr: Der Zähler in `/proc/tty/driver/serial` stand bei `tx:7901`, am Empfang liefen Breaks ein (`brk:245`, jeder löst eine SysRq-Hilfe aus). `tcflow(TCOON)` half nicht, es war also kein XOFF. Der Neustart ging dann per SysRq `s`, `u`, `b`. Ursache offen; Kandidaten sind die Empfangsleitung des seriellen Adapters und der Treiber der UART unter RT. Der USB-Seriell-Adapter steckte die ganze Zeit, aber kein Programm auf dem PC hatte ihn geöffnet (PuTTY kam erst später dazu), und jemand hat zwischendurch die Kabel angefasst. Beides kann Breaks auf der Empfangsleitung erklären. Beim nächsten Update stand der Zähler nicht, das Update ging glatt durch.
 - **rtp-play direkt nach rtp-rx.** Gleich nach dem Ende von `rtp-rx` gestartet, bekam `rtp-play` nach 2,4 s keine Pakete mehr. Vermutlich hat der Switch das IGMP-Leave von `rtp-rx` nach dem Join von `rtp-play` verarbeitet. Mit 5 s Pause lief es sauber. Nicht weiter geprüft.
+
+### rtp-play als Dienst (Image 0.3.0)
+
+Neues Rezept `meta-bbb/recipes-multimedia/rtp-play-service` mit drei Dateien:
+
+- `/etc/init.d/rtp-play`: `start`, `stop`, `restart`, `status`; S40 nach `ptp4l` (S20) und `phc2sys` (S30), K15.
+- `/usr/libexec/rtp-play-service`: startet `rtp-play` und nach einem Ende 5 s später neu. Die Ausgabe kommt über eine Named Pipe: Statuszeilen (beginnen mit `[`) nach `/var/run/rtp-play.status`, alles andere mit `logger` ins Syslog.
+- `/etc/default/rtp-play`: Voreinstellungen (`RTP_PLAY_NAME=AVIO`, `RTP_PLAY_DEVICE=hw:CODEC`, Latenz 10 ms, FIFO 70, ...). `/data/rtp-play.conf` wird danach gelesen und überlebt Updates.
+
+Warum neu starten: `rtp-play` beendet sich, wenn nach 70 s keine SAP-Ankündigung kam, das ALSA-Gerät fehlt oder die PHC. Beim Booten ist das alles möglich. Warum nicht `respawn` in `inittab`: passt nicht zu den übrigen Init-Skripten, und `init` pausiert nach zu schnellen Neustarts 5 min.
+
+Zwei Stolpersteine der Shell (BusyBox `ash`):
+
+- Ein Trap läuft erst nach dem laufenden Befehl. `sleep 5` in der Wartezeit verzögerte `stop` um bis zu 5 s. Lösung: `sleep 5 & wait $!`, `wait` kehrt bei einem Signal sofort zurück.
+- TERM bricht auch das `read` ab, das auf die nächste Zeile wartet. Dann fehlte die Zusammenfassung von `rtp-play` im Syslog. Lösung: nach einem Stopp weiterlesen, bis `rtp-play` beendet ist.
+
+Tests auf dem Board, zuerst mit den Dateien von Hand installiert, dann mit Image 0.3.0:
+
+- Start beim Booten: spielt nach dem Einrasten von PTP, FIFO 70. 19 Pakete verloren in den ersten Sekunden, danach in 149 s keines. Von Hand gestartet waren es 0; Ursache nicht untersucht.
+- `kill -9` auf `rtp-play`: nach 5 s neu gestartet, spielt wieder.
+- `RTP_PLAY_DEVICE=hw:NONE`: alle 5 s ein Versuch mit Meldung im Syslog.
+- `stop` beim Abspielen, beim Warten auf SAP und in der Wartezeit: 0,2 bis 0,3 s, keine Prozesse oder Dateien übrig, Zusammenfassung im Syslog.
+- `RTP_PLAY_ENABLED=no`: startet nicht.
+
+Das Update auf 0.3.0 ging in 8 s hoch und startete sauber neu; die serielle Konsole sendete dabei normal. Noch offen ist der Kaltstart (Strom aus und ein).
 

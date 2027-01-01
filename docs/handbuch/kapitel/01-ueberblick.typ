@@ -288,7 +288,7 @@ Die 10 ms verteilen sich so:
     [`irq-prio`], [Setzt die Interrupt-Threads von USB und USB-DMA auf FIFO 80.], [--], [einmalig S16],
     [`rtp-rx`], [Empfängt einen Strom, Statistik, WAV-Datei.], [normal], [von Hand],
     [`rtp-tx`], [Sendet einen Teststrom und kündigt ihn an.], [FIFO 60], [von Hand],
-    [`rtp-play`], [Spielt einen Strom über ALSA ab.], [FIFO 70], [von Hand],
+    [`rtp-play`], [Spielt einen Strom über ALSA ab.], [FIFO 70], [Dienst S40],
     [`sap-list`], [Zeigt die SAP-Ankündigungen im Netz.], [normal], [von Hand],
     [`clock-info`], [Vergleicht Systemuhr, TAI und PHC.], [normal], [von Hand],
     [`swupdate`], [Nimmt Updates über HTTP an (Port 8080).], [normal], [Dienst S70],

@@ -171,6 +171,10 @@ Wenn sich ändert, wogegen der eigene Code gebaut wird. Das SDK enthält ein Abb
 Damit ein Image nachvollziehbar bleibt. Mit `SRCREV = "${AUTOREV}"` fragt bitbake bei jedem Parsen GitHub nach dem neuesten Commit und baut still einen anderen Stand, sobald jemand pusht. Zwei Builds desselben Labors könnten dann verschiedene Programme enthalten, und ein Fehler auf dem Board ließe sich keinem Stand zuordnen. Mit festem `SRCREV` ist ein neuer Stand des Stacks eine sichtbare Änderung im Labor, zusammen mit dem Submodul `aes67/`. Die Version im Paket zeigt ihn an: `0.1.0+git0+c67b8ba7c0` (@kap-plattform-rezept).
 ]
 
+#fa(8)[Warum liegen die Einstellungen von `rtp-play` in zwei Dateien?][
+Weil ein Update das Root-Dateisystem ersetzt. Was jemand in `/etc/default/rtp-play` ändert, ist nach dem nächsten Update weg, denn SWUpdate schreibt die andere Seite frisch. `/data` überlebt jedes Update. Die Voreinstellungen stehen deshalb im Image und kommen mit jedem Update mit, auch neue Variablen. Eigene Werte stehen in `/data/rtp-play.conf`, das danach gelesen wird und nur die Werte enthält, die abweichen. So geht weder eine eigene Einstellung verloren, noch fehlt eine neue Voreinstellung (@kap-plattform-dienst).
+]
+
 == Zu Kapitel 6: Software-Architektur <antworten-6>
 
 #fa(1)[Warum öffnet der Kern keine Sockets und liest keine Uhren?][
