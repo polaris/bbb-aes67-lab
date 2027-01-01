@@ -1,0 +1,3 @@
+[submodule "aes67"]
+	path = aes67
+	url = https://github.com/polaris/polenta-aes67.git

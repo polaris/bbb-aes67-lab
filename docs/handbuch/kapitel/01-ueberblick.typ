@@ -40,7 +40,7 @@ Der Stack deckt den Teil von AES67 ab, den Dante im AES67-Modus braucht, in beid
     [`rtp-play`], [Ein Strom zur Zeit, Ausgabe mit 2 Kanälen und 16 Bit wegen des Adapters. Jitter und Paketalter zeigt nur `rtp-rx`.], [Entschieden: `rtp-rx` bleibt das Diagnosewerkzeug. `rtp-play` hält sich an eine Quelle (SSRC) und zählt Verluste.],
     [Interoperabilität], [Nur mit Dante (AVIO) und dem eigenen Sender getestet.], [--],
   ),
-  caption: [Was fehlt oder ungeprüft ist, Stand 31.12.2026. Die vollständige Liste mit Pflicht und Empfehlung, Quellen und Testergebnissen steht in `docs/aes67-konformitaet.md`; sie wird nach jeder Änderung am Stack nachgezogen.],
+  caption: [Was fehlt oder ungeprüft ist, Stand 31.12.2026. Die vollständige Liste mit Pflicht und Empfehlung, Quellen und Testergebnissen steht in `aes67/docs/aes67-konformitaet.md`; sie wird nach jeder Änderung am Stack nachgezogen.],
 ) <tab-umfang>
 
 Zwei weitere Pflichten erfüllt der Stack ebenfalls: Ein Empfänger muss mindestens das Dreifache der Paketzeit puffern, `rtp-play` puffert 10 ms bei 1 ms Paketzeit. Ein Sender muss mit weniger Schwankung als 17 Paketzeiten senden, bei `rtp-tx` kommt kein Paket mehr als 0,62 ms nach dem Soll beim Treiber an.
@@ -310,11 +310,12 @@ bbb-aes67-lab/                      Git-Repository, Zweig aes67
 │   ├── recipes-connectivity/       linuxptp (Konfiguration, Dienste), eth-queues
 │   └── recipes-core/               Image bbb-image, irq-prio
 ├── meta-bbb-swupdate/              Layer für SWUpdate und das A/B-Update
-├── aes67/                          der eigene Code (CMake)
+├── aes67/                          Submodul polenta-aes67: der Stack (CMake)
 │   ├── core/                       portabler Kern: Protokolle, Zeit, Puffer
 │   ├── platform/linux/             Sockets, PHC, ptp4l-Abfrage, ALSA
 │   ├── apps/                       rtp-rx, rtp-tx, rtp-play, sap-list, clock-info
-│   └── tests/                      Tests des Kerns, laufen auf dem PC
+│   ├── tests/                      Tests des Kerns, laufen auf dem PC
+│   └── docs/                       Konformitätsliste
 └── docs/
     ├── anleitung.md                Grundlage: Yocto, PTP, SWUpdate
     ├── aes67.md                    Laborbuch zu AES67 mit allen Messungen
@@ -322,7 +323,7 @@ bbb-aes67-lab/                      Git-Repository, Zweig aes67
 ```
 ]
 
-In Schritt 7 zieht `aes67/` in ein eigenes Repository um, und ein Rezept in `meta-bbb` holt den Stack ins Image. Außerhalb des Repositorys liegen der Yocto-Build unter `~/bitbake-builds/poky-wrynose` und das SDK unter `~/sdk/bbb-6.0.4`. Auf dem Board liegen die Konfiguration von PTP unter `/etc/linuxptp/ptp4l.conf` und die eigenen Programme unter `/data`.
+Der Stack liegt seit Schritt 7 in einem eigenen Repository, `polenta-aes67` auf GitHub. Das Labor bindet es als Git-Submodul unter `aes67/` ein; geklont wird deshalb mit `git clone --recurse-submodules`. Als Nächstes holt ein Rezept in `meta-bbb` den Stack ins Image. Außerhalb des Repositorys liegen der Yocto-Build unter `~/bitbake-builds/poky-wrynose` und das SDK unter `~/sdk/bbb-6.0.4`. Auf dem Board liegen die Konfiguration von PTP unter `/etc/linuxptp/ptp4l.conf` und die eigenen Programme unter `/data`.
 
 == Wichtige Funde auf einen Blick <kap-ueberblick-stand>
 

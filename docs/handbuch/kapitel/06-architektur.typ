@@ -2,7 +2,7 @@
 
 = Software-Architektur <kap-architektur>
 
-Der eigene Code liegt unter `aes67/` und umfasst etwa 6600 Zeilen C++17 mit Headern, davon rund 2100 im Kern, 1000 in der Plattformschicht, 1900 in den Programmen und 1600 in den Tests. Dieses Kapitel beschreibt, wie er gegliedert ist und welchen Regeln er folgt. Die Abläufe der Programme beschreibt das nächste Kapitel.
+Der eigene Code liegt im Repository `polenta-aes67`, im Labor als Submodul unter `aes67/`, und umfasst etwa 6600 Zeilen C++17 mit Headern, davon rund 2100 im Kern, 1000 in der Plattformschicht, 1900 in den Programmen und 1600 in den Tests. Dieses Kapitel beschreibt, wie er gegliedert ist und welchen Regeln er folgt. Die Abläufe der Programme beschreibt das nächste Kapitel.
 
 == Drei Schichten
 

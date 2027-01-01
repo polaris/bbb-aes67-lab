@@ -43,6 +43,8 @@ The image is meant for development. If you follow the guide, root has no passwor
 
 ## Try the stack on a PC
 
+The stack lives in its own repository, [polenta-aes67](https://github.com/polaris/polenta-aes67), included here as a Git submodule under `aes67/`. Clone with `git clone --recurse-submodules`, or run `git submodule update --init` in an existing clone.
+
 You need Linux, a C++17 compiler, CMake 3.22 or newer, Ninja and the ALSA headers (`libasound2-dev` on Debian and Ubuntu).
 
 ```bash
@@ -87,10 +89,11 @@ Then, on the board:
 
 | Path | Content |
 | --- | --- |
-| [aes67/core/](aes67/core/) | Portable core: SAP, SDP, RTP, L24, time calculation, playout buffer, resampler. No operating system headers, no memory allocation in the packet path. |
-| [aes67/platform/linux/](aes67/platform/linux/) | Sockets, clocks and ALSA |
-| [aes67/apps/](aes67/apps/) | The programs: `sap-list`, `rtp-rx`, `rtp-tx`, `rtp-play`, `clock-info` |
-| [aes67/tests/](aes67/tests/) | Tests for the core, with captured packets |
+| [aes67/](https://github.com/polaris/polenta-aes67) | Submodule [polenta-aes67](https://github.com/polaris/polenta-aes67): the stack, with its conformance list in `docs/` |
+| `aes67/core/` | Portable core: SAP, SDP, RTP, L24, time calculation, playout buffer, resampler. No operating system headers, no memory allocation in the packet path. |
+| `aes67/platform/linux/` | Sockets, clocks and ALSA |
+| `aes67/apps/` | The programs: `sap-list`, `rtp-rx`, `rtp-tx`, `rtp-play`, `clock-info` |
+| `aes67/tests/` | Tests for the core, with captured packets |
 | [meta-bbb/](meta-bbb/) | Yocto layer: image, kernel configuration, PTP services, network queues, IRQ priorities |
 | [meta-bbb-swupdate/](meta-bbb-swupdate/) | Yocto layer: A/B partitions, U-Boot script, SWUpdate |
 | [conf/local.inc](conf/local.inc) | Build settings, included from `local.conf` |
@@ -106,7 +109,7 @@ The documentation is in German.
 
 ## Next steps
 
-1. Move the stack to its own repository, with a Yocto recipe and services that start at boot.
+1. A Yocto recipe for the stack, and services that start at boot. The stack already has its own repository.
 2. Check the gaps against the AES67 standard and fill the mandatory ones.
 3. Port the core to Zephyr on an STM32 with Ethernet and PTP timestamps.
 

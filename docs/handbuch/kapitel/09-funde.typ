@@ -45,8 +45,10 @@ Dieses Kapitel sammelt zum Nachschlagen, was die übrigen Kapitel ausführlich e
     table.cell(colspan: 4, text(weight: "bold")[AES67]),
     [E23], [Von den Pflichtlücken zuerst L16 schließen, Unicast mit SIP zurückstellen.], [L16 war klein; für SIP fehlt ein Gegenüber zum Testen.], [1, 2],
     [E24], [`rtp-tx` deckt mit Optionen auch die empfohlenen Formate ab.], [Die Empfänger lassen sich ohne fremden Sender prüfen.], [7],
-    [E25], [Stand der Konformität in `docs/aes67-konformitaet.md`, nach jeder Änderung nachgezogen.], [Eine Liste mit Quellen statt verstreuter Notizen.], [1],
+    [E25], [Stand der Konformität in `aes67/docs/aes67-konformitaet.md`, nach jeder Änderung nachgezogen.], [Eine Liste mit Quellen statt verstreuter Notizen.], [1],
     [E26], [`rtp-rx` bleibt Diagnosewerkzeug; `rtp-play` übernimmt nur SSRC-Filter und Verlustzählung, beide aus dem Kern.], [Ein Dienst braucht eine feste Quelle und Zahlen zu Verlusten, aber keine WAV-Dateien und kein Paketalter.], [7],
+    table.cell(colspan: 4, text(weight: "bold")[Repositories]),
+    [E27], [Stack als eigenes Repository `polenta-aes67`, mit Historie, im Labor als Submodul am alten Pfad `aes67/`.], [Rezept und später Zephyr holen den Stack, ohne die Yocto-Teile; alle Pfade im Labor bleiben gültig.], [1, 10],
   ),
   caption: [Alle Entscheidungen. Die mit eigenem Kasten in den Kapiteln: E2, E5 bis E7, E9, E11, E13 bis E16, E21, E22.],
 )

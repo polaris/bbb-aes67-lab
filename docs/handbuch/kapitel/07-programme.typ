@@ -169,7 +169,7 @@ Die Schleife (@abb-tx-schleife) läuft einmal pro Paket, bei 1 ms also 1000-mal 
 
 *SAP bleibt offen.* `rtp-rx` hört weiter auf SAP und meldet, wenn sein Strom gelöscht, geändert oder neu angekündigt wird. Folgen kann es einer neuen Adresse noch nicht.
 
-*Formate geprüft.* Gegen `rtp-tx` auf demselben Board (Multicast-Loopback, je 5 s) ging kein Paket verloren: L16 und L24, 2 und 8 Kanäle, Versatz 0x12345678 und 4 000 000 000, 250 µs, 333 µs, 4 ms und 96 kHz. Das Paketalter liegt jeweils knapp über der Paketzeit, bei 250 µs etwa bei 0,31 ms. Nur bei 125 µs mit 8 Kanälen fiel der Sender zurück, solange `rtp-rx` mitlief (@kap-echtzeit). Die Tabelle steht in `docs/aes67-konformitaet.md`.
+*Formate geprüft.* Gegen `rtp-tx` auf demselben Board (Multicast-Loopback, je 5 s) ging kein Paket verloren: L16 und L24, 2 und 8 Kanäle, Versatz 0x12345678 und 4 000 000 000, 250 µs, 333 µs, 4 ms und 96 kHz. Das Paketalter liegt jeweils knapp über der Paketzeit, bei 250 µs etwa bei 0,31 ms. Nur bei 125 µs mit 8 Kanälen fiel der Sender zurück, solange `rtp-rx` mitlief (@kap-echtzeit). Die Tabelle steht in `aes67/docs/aes67-konformitaet.md`.
 
 Eine Zeile pro Sekunde fasst zusammen:
 

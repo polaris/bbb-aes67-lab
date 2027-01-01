@@ -165,7 +165,7 @@ Das Skript setzt `CMAKE_TOOLCHAIN_FILE`. CMake liest diese Umgebungsvariable von
 
 ### CMake-Gerüst
 
-Der Code liegt unter `aes67/`:
+Der Code liegt unter `aes67/`. Seit Schritt 7 ist das ein Submodul, das Repository heißt `polenta-aes67` (Abschnitt 8):
 
 | Verzeichnis | Inhalt |
 | --- | --- |
@@ -1326,7 +1326,7 @@ Für die Wiedergabe spielt das keine Rolle. Abweichungen von einigen µs gehen b
 
 ### Abgleich mit AES67
 
-Die Norm selbst lag nicht vor. Die Anforderungen stammen aus Quellen, die sie zitieren: vor allem dem Vortrag von Andreas Hildebrand auf der NAB 2014 und dem Papier der AIMS zu AES67 und ST 2110 von 2019. Die vollständige Liste mit Quellen, Stand und Testergebnissen steht in [`aes67-konformitaet.md`](aes67-konformitaet.md) und wird dort weitergeführt.
+Die Norm selbst lag nicht vor. Die Anforderungen stammen aus Quellen, die sie zitieren: vor allem dem Vortrag von Andreas Hildebrand auf der NAB 2014 und dem Papier der AIMS zu AES67 und ST 2110 von 2019. Die vollständige Liste mit Quellen, Stand und Testergebnissen steht in [`aes67-konformitaet.md`](../aes67/docs/aes67-konformitaet.md) und wird dort weitergeführt.
 
 Die wichtigsten Ergebnisse:
 
@@ -1362,7 +1362,7 @@ Bei 125 µs mit 8 Kanälen fiel der Sender anfangs zurück: rund 6300 statt 8000
 
 ### Prüfungen
 
-Alle Tests liefen mit dem eigenen Sender auf demselben Board über Multicast-Loopback. Die Tabellen stehen in [`aes67-konformitaet.md`](aes67-konformitaet.md#prüfungen). Kurz:
+Alle Tests liefen mit dem eigenen Sender auf demselben Board über Multicast-Loopback. Die Tabellen stehen in [`aes67-konformitaet.md`](../aes67/docs/aes67-konformitaet.md#prüfungen). Kurz:
 
 - Bei 1 ms sind alle Pflichtfälle fehlerfrei: L16 und L24, 8 Kanäle mit Kanalwahl in `rtp-play`, Offsets ungleich 0.
 - Bei 4 ms braucht `rtp-play` mehr Latenz als Paketzeit + 7 ms. 20 ms reichen, 12 ms nicht.
@@ -1384,3 +1384,17 @@ Test auf dem Board (Sender A, nach 10 s ein zweiter Sender B für 6 s, dann Neus
 - Mit B und zusätzlich `rtp-rx`: B abgewiesen, aber 1152 verspätete Pakete und 2 Underruns, `rtp-rx` verwirft 8202 Pakete im Socket. Das ist die Last von zwei Sendern und zwei Empfängern auf einem Kern.
 
 Eine Falle beim Testen: Startet ein Empfänger mit `-n` erst nach dem Sender, verpasst er dessen SAP-Ankündigung und wartet auf die nächste, bis zu 30 s. Im ersten Versuch fanden die Empfänger deshalb erst den neu gestarteten Sender A und sahen weder den alten A noch B. Tests mit mehreren Sendern lesen das SDP deshalb aus einer Datei (`-f`).
+
+### Eigenes Repository: polenta-aes67
+
+Der Stack liegt jetzt in <https://github.com/polaris/polenta-aes67>, öffentlich, MIT-Lizenz. Der Name: Guido da Polenta, Herr von Ravenna, nahm Dante in seinen letzten Jahren auf. „Ravenna“ selbst ist vergeben (RAVENNA von ALC NetworX, ebenfalls AES67), „Dante“ ist eine Marke von Audinate.
+
+Vorgehen:
+
+1. Frische Kopie des Labors, dann `git filter-repo --path aes67/ --path docs/aes67-konformitaet.md --path-rename aes67/:`. Es bleiben 16 Commits. Commits, die auch Yocto-Teile änderten, enthalten nur noch ihren Teil unter `aes67/`; ihre Nachricht ist dadurch etwas zu breit. Die Commit-IDs sind neu.
+2. README und LICENSE ergänzt, Verweise auf das Laborbuch zeigen ausdrücklich auf dieses Repository.
+3. Im Labor `aes67/` entfernt und als Submodul am selben Pfad eingebunden (`https://github.com/polaris/polenta-aes67.git`). Pfade in `.vscode/`, Tour und Handbuch stimmen weiter. Die alte Historie des Labors bleibt unverändert.
+
+Was gleich blieb: CMake-Projekt, Namespace und Include-Pfad heißen weiter `aes67`, das beschreibt den Code. Die Konformitätsliste zog mit um, weil sie den Stack beschreibt und mit ihm wächst; Laborbuch, Handbuch und Tour bleiben hier, weil sie das ganze System mit Board, Yocto und Messungen beschreiben.
+
+Für die Arbeit heißt das: Änderungen am Stack werden im Submodul committet und gepusht, danach im Labor der neue Stand des Submoduls. Klonen mit `git clone --recurse-submodules`.

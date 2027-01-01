@@ -7,7 +7,7 @@ Der BeagleBone ist dabei die Linux-Referenz. Grundlage sind die Abschnitte 11 bi
 ## Spielregeln
 
 - Arbeit auf `master`. Bis zum 31.12.2026 lief sie im Branch `aes67`, der jetzt keine neuen Commits mehr bekommt. Der Stand mit PTP und SWUpdate (Schritte 1 bis 8 aus `PLAN-swupdate.md`) ist darin enthalten.
-- Der Code liegt im Verzeichnis `aes67/` dieses Repos. Zu Beginn von Schritt 7 zieht er mit seiner Geschichte in ein eigenes Repository um.
+- Der Code liegt im Verzeichnis `aes67/` dieses Repos. Seit Schritt 7 ist das ein Submodul: Der Stack hat mit seiner Geschichte ein eigenes Repository, `polenta-aes67`.
 - Aufbau des Codes:
   - `aes67/core/`: SAP, SDP, RTP, L24, Zeitrechnung. Portables C++17 ohne Header des Betriebssystems, ohne Exceptions, ohne RTTI. Im Paketpfad keine Speicheranforderung. Der Kern bekommt Puffer und Zeitstempel, keine Sockets.
   - `aes67/platform/linux/`: Sockets, Uhren, ALSA. So dünn wie möglich.
@@ -230,7 +230,7 @@ Lesen:
 
 Aufgaben:
 1. Den Stack in ein eigenes Repository auslagern, mit seiner Geschichte (`git filter-repo --subdirectory-filter aes67`). Gründe: Das Rezept holt ihn per Git, und später bindet ihn ein Zephyr-Modul ein, ohne die Yocto-Teile mitzuziehen. In diesem Repository bleiben die Yocto-Layer, die Anleitung und das Laborbuch.
-2. Abgleich mit AES67: Anhand des „AES67 Practical Guide“ klären, welche der fehlenden Teile Pflicht und welche optional sind: L16, Unicast mit SIP, Paketzeiten außer 1 ms, Abtastraten außer 48 kHz, RTCP, Erkennung jenseits von SAP. Die Liste mit dem Stand der Prüfung steht im Handbuch, Kapitel 1.
+2. Abgleich mit AES67: Anhand des „AES67 Practical Guide“ klären, welche der fehlenden Teile Pflicht und welche optional sind: L16, Unicast mit SIP, Paketzeiten außer 1 ms, Abtastraten außer 48 kHz, RTCP, Erkennung jenseits von SAP. Die Liste mit dem Stand der Prüfung steht in `aes67/docs/aes67-konformitaet.md`, die Kurzfassung im Handbuch, Kapitel 1.
 3. Vor dem Umsetzen entscheiden, ob `rtp-play` als Dienst die Statistik nach RFC 3550 (Verlust, Jitter) und den Umgang mit SSRC-Wechseln von `rtp-rx` übernimmt, oder ob `rtp-rx` ein Werkzeug zur Diagnose bleibt. Danach die Pflichtteile umsetzen, vermutlich zuerst L16 und Unicast.
 4. Rezept in `meta-bbb` mit `inherit cmake`, Init-Skript und Konfigurationsdatei (welcher Strom, welche Latenz).
 5. Image bauen und per SWUpdate einspielen.
