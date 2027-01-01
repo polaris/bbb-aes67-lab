@@ -1470,4 +1470,4 @@ Mit v2 kein Abriss. Ob Kernel oder SG250 bei v3 falsch liegt, bleibt ohne Mitsch
 - `restart` mehrfach: kein Abriss mehr; die Wartezeit bis zur nächsten SAP-Ankündigung (bis 30 s) bestimmt, wann die Wiedergabe beginnt. Längster Lauf 45 s, 0 verloren.
 - Systemuhr um 30 s vorgestellt, `phc2sys` stellt zurück: 2 Steps erkannt, 0 Resyncs, 0 Stille, 0 verloren.
 
-Noch offen: der Kaltstart mit 0.4.0, bei dem der Step in die Wiedergabe fällt.
+**Kaltstart mit 0.4.0**, neues Netzteil 5 V / 2 A an der Hohlbuchse: PHY und Netz sofort da, kein VBUS-Fehler in `dmesg`, IGMP `V2`. `rtp-play` spielt ohne Anmeldung, nach 83 s: 34 Pakete verloren (alle am Anfang), 0 verspätet, 0 Stille, 0 Underruns, kein Resync. `ptp4l` wurde nach 26 s SLAVE, `phc2sys` stellte die Uhr gleich danach; die SAP-Ankündigung des AVIO kam erst später. Der Step fiel also wieder vor die Wiedergabe. Ob er in die Wiedergabe fällt, hängt davon ab, wann der AVIO ankündigt (alle 30 s), und lässt sich beim Kaltstart nicht steuern. Der Fall selbst ist mit `date -s` nachgestellt, in beide Richtungen (siehe oben).

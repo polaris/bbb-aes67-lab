@@ -253,7 +253,7 @@ Getestet auf dem Board (0.3.0, die letzten drei Zeilen mit 0.4.0):
     [Kein Gerät (`hw:NONE`)], [alle 5 s ein Versuch, Meldung im Syslog],
     [`stop` beim Abspielen, beim Warten auf SAP, in der Wartezeit], [0,2 bis 0,3 s, Zusammenfassung im Syslog, keine Reste],
     [`RTP_PLAY_ENABLED=no`], [startet nicht],
-    [Start beim Booten (0.4.0)], [spielt ohne Anmeldung; 10 Pakete verloren und 1 Underrun in den ersten Sekunden, danach keine],
+    [Start beim Booten (0.4.0), nach Update / Kaltstart], [spielt ohne Anmeldung; in den ersten Sekunden 10 Pakete und 1 Underrun / 34 Pakete verloren, danach keine],
     [`restart` beim Abspielen (0.4.0)], [kein Abriss mehr, beim längsten Lauf 45 s ohne Verlust (@kap-netz-igmp)],
     [Systemuhr um 30 s vorgestellt, `phc2sys` stellt zurück (0.4.0)], [2 Steps erkannt, 0 Resyncs, 0 Stille, 0 Verluste],
   ),

@@ -290,7 +290,7 @@ Auf das Konto von RT geht auch, dass `linux-yocto-rt` den BeagleBone erst freige
 == Zu Kapitel 10: Ausblick <antworten-10>
 
 #fa(1)[Welche offenen Punkte gehören in Schritt 7, und warum gerade dorthin?][
-Sieben Punkte (@tab-offen): Unicast mit SIP als letzte Pflichtlücke, das PICS-Formular, die Frage, ob AES67 die Zeitskala ARB zulässt, die Anmeldung ohne Passwort, der Kaltstart mit 0.4.0, ein Dienst für `rtp-tx` und die neue Version von `actions/checkout`. Erledigt sind der Abgleich mit AES67, `rtp-play` als Dienst, die Warnung bei zu kleiner Latenz und die Sanitizer für alle Tests, die jetzt in der CI laufen. Alle, offen oder erledigt, hängen daran, dass Schritt 7 aus dem Labor ein System macht, das andere sehen und nutzen:
+Sechs Punkte (@tab-offen): Unicast mit SIP als letzte Pflichtlücke, das PICS-Formular, die Frage, ob AES67 die Zeitskala ARB zulässt, die Anmeldung ohne Passwort, ein Dienst für `rtp-tx` und die neue Version von `actions/checkout`. Erledigt sind der Abgleich mit AES67, `rtp-play` als Dienst, die Warnung bei zu kleiner Latenz und die Sanitizer für alle Tests, die jetzt in der CI laufen. Alle, offen oder erledigt, hängen daran, dass Schritt 7 aus dem Labor ein System macht, das andere sehen und nutzen:
 
 - Wer einen AES67-Stack veröffentlicht, muss sagen können, was fehlt, und die Pflichtteile haben.
 - Ein Dienst läuft ohne Aufsicht. Er muss einen Kaltstart und einen Neustart des Senders allein überstehen, melden, was geschieht, und vor einer Einstellung warnen, die nicht funktionieren kann. Dasselbe gilt für den Sender.

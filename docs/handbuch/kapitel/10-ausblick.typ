@@ -18,7 +18,6 @@ Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, u
     [PICS ausfüllen], [Konformität erklärt man mit dem Formular aus AES67, Annex G. Dafür müsste die Norm vorliegen.], [1],
     [Zeitskala ARB], [Prüfen, ob AES67 sie zulässt.], [2],
     [Anmelden ohne Passwort], [Vor einer Veröffentlichung abschalten.], [5],
-    [Kaltstart mit 0.4.0], [Strom aus und ein: Fällt der Step von `phc2sys` in die Wiedergabe, soll `rtp-play` ohne Resync bleiben.], [3, 7],
     [Dienst für `rtp-tx`], [Init-Skript und Einstellungen wie bei `rtp-play`, mit gemeinsamem Skript.], [5],
     [`actions/checkout@v5`], [Die CI warnt, dass `@v4` auf dem abgekündigten Node.js 20 läuft.], [6],
     table.cell(colspan: 3, text(weight: "bold")[Später, nach Bedarf]),
@@ -44,7 +43,7 @@ Schritt 7 macht aus dem Labor ein vorzeigbares System. Am Ende soll ein frisch b
 + Abgleich mit AES67: Was fehlt, ist es Pflicht oder optional? Erledigt, das Ergebnis steht in `aes67/docs/aes67-konformitaet.md`. L16 ist umgesetzt, Unicast mit SIP zurückgestellt.
 + Entscheiden, was `rtp-play` als Dienst von `rtp-rx` übernimmt. Erledigt: den SSRC-Filter und die Zählung der Verluste, beide als Module im Kern; `rtp-rx` bleibt Diagnosewerkzeug.
 + Ein Rezept in `meta-bbb` mit `inherit cmake`, Init-Skript und Konfigurationsdatei (welcher Strom, welche Latenz). Erledigt: Das Rezept bringt den Stack ins Image (@kap-plattform-rezept), ein zweites startet `rtp-play` als Dienst mit Einstellungen in `/etc/default/rtp-play` und `/data/rtp-play.conf` (@kap-plattform-dienst). Ein Dienst für `rtp-tx` fehlt noch.
-+ Image bauen und per SWUpdate einspielen. Erledigt mit 0.2.0 bis 0.4.0. Der Kaltstart mit 0.3.0 spielte ohne Anmeldung, zeigte aber den Step der Systemuhr (@kap-programme-play-zeit); 0.4.0 behebt ihn und muss den Kaltstart noch bestehen.
++ Image bauen und per SWUpdate einspielen. Erledigt mit 0.2.0 bis 0.4.0. Der Kaltstart mit 0.3.0 spielte ohne Anmeldung, zeigte aber den Step der Systemuhr (@kap-programme-play-zeit); 0.4.0 behebt ihn. Der Kaltstart mit 0.4.0 spielte ohne Resync; der Step fiel dabei vor den Beginn der Wiedergabe, der Fall während der Wiedergabe ist mit `date -s` nachgestellt.
 + README, Lizenz und Anleitung fertigstellen; entscheiden, was öffentlich auf GitHub kommt. Für den Stack erledigt: README, MIT-Lizenz, Changelog, CI und das Release 0.1.0 (@kap-architektur-ci). Für das Labor offen.
 
 #figure(
