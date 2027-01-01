@@ -20,7 +20,7 @@ Dieses Kapitel beschreibt, worauf der Stack läuft und wie er dorthin kommt: Yoc
     node((2, 0), align(center)[`update-image.swu` \ #klein[Root-Dateisystem]], name: <swu>, width: 30mm),
     node((3, 0), align(center)[*SWUpdate* \ #klein[HTTP, Port 8080]], name: <swupd>, width: 26mm, fill: hell(farbe.rtp)),
     node((3, 1.1), align(center)[freie Seite \ A oder B], name: <side>, width: 26mm, fill: hell(farbe.rtp)),
-    node((0, 2.2), align(center)[*Code* \ #klein[`aes67/`]], name: <code>, width: 36mm),
+    node((0, 2.2), align(center)[*Code* \ #klein[`polenta-aes67`, \ Submodul `aes67/`]], name: <code>, width: 36mm),
     node((1, 2.2), align(center)[*SDK* \ #klein[CMake]], name: <sdk>, width: 22mm),
     node((2, 2.2), align(center)[Programme \ #klein[ARM]], name: <bin>, width: 30mm),
     node((3, 2.2), align(center)[`/data` \ #klein[eMMC]], name: <data>, width: 26mm, fill: hell(farbe.rtp)),
@@ -32,17 +32,18 @@ Dieses Kapitel beschreibt, worauf der Stack läuft und wie er dorthin kommt: Yoc
     edge(<sdk>, <bin>, "-|>"),
     edge(<bin>, <data>, "-|>", [`scp`]),
     edge(<bb>, <sdk>, "--", [`populate_sdk`], label-side: right),
+    edge(<code>, <bb>, "-|>", [Rezept, \ fester Commit], label-side: left, bend: 25deg),
   ),
-  caption: [Zwei Wege aufs Board. Oben das Image: Kernel, Systemdateien, Dienste. Unten der eigene Code während der Entwicklung. In Schritt 7 kommt auch er als Rezept ins Image.],
+  caption: [Zwei Wege aufs Board. Oben das Image: Kernel, Systemdateien, Dienste und seit Schritt 7 auch der Stack, den das Rezept per Git holt. Unten der eigene Code während der Entwicklung.],
 ) <abb-wege>
 
-Das *Image* enthält Kernel, Systemdateien und Dienste. Es ändert sich selten und kommt als Update-Datei über SWUpdate aufs Board (@abb-wege). Der *eigene Code* ändert sich oft. Während der Entwicklung übersetzt ihn das SDK, und `scp` kopiert ihn nach `/data`. Diese Partition überlebt jedes Update.
+Das *Image* enthält Kernel, Systemdateien und Dienste. Es ändert sich selten und kommt als Update-Datei über SWUpdate aufs Board (@abb-wege). Der *eigene Code* ändert sich oft. Während der Entwicklung übersetzt ihn das SDK, und `scp` kopiert ihn nach `/data`. Diese Partition überlebt jedes Update. Einen festen Stand des Stacks bringt das Rezept `polenta-aes67` ins Image, nach `/usr/bin` (@kap-plattform-rezept).
 
 #entscheidung(
   [Eigene Programme vorerst unter `/data`],
   lage: [Der Stack entsteht schrittweise und ändert sich oft. Ein neues Image dauert Minuten und startet das Board neu.],
   optionen: [Jede Änderung als Rezept ins Image bauen; Programme mit dem SDK bauen und nach `/data` kopieren.],
-  wahl: [SDK und `/data`, solange der Stack wächst. Schritt 7 bringt ihn als Rezept ins Image, mit Diensten und Konfiguration.],
+  wahl: [SDK und `/data`, solange der Stack wächst. Seit Schritt 7 kommt zusätzlich ein fester Stand als Rezept ins Image; `/data` bleibt der Weg zum Ausprobieren.],
   beleg: [Ein Durchlauf aus Bauen, Kopieren und Starten dauert Sekunden. `/data` überlebt den Wechsel zwischen A und B.],
 )
 
@@ -59,7 +60,7 @@ Gebaut wird mit Yocto 6.0 („Wrynose“). `bitbake-setup` hat den Build unter `
     [`meta-poky`], [Die Distribution Poky.],
     [`meta-oe`], [Zusätzliche Pakete, darunter `linuxptp`.],
     [`meta-swupdate`], [SWUpdate.],
-    [`meta-bbb`], [Eigener Layer: Kernel (RT, Fragmente), Image `bbb-image`, PTP-Dienste, `eth-queues`, `irq-prio`.],
+    [`meta-bbb`], [Eigener Layer: Kernel (RT, Fragmente), Image `bbb-image`, PTP-Dienste, `eth-queues`, `irq-prio`, der Stack `polenta-aes67`.],
     [`meta-bbb-swupdate`], [Eigener Layer: A/B-Partitionen, Bootskript, Update-Image, Bestätigung, Update-System vom USB-Stick.],
   ),
   caption: [Die Layer des Builds.],
@@ -114,13 +115,14 @@ Die Kommandozeile setzt das Bootskript: `console=ttyS0,115200 panic=5 omap_wdt.e
     [`util-linux-chrt`], [Echtzeitprioritäten in den Init-Skripten, BusyBox hat kein `chrt`.],
     [`eth-queues`, `irq-prio`], [Eigene Init-Skripte: TX-Queues, Prioritäten der Interrupt-Threads.],
     [`alsa-utils`, `kernel-module-snd-usb-audio`], [Audio über USB.],
+    [`polenta-aes67`], [Der Stack: `sap-list`, `rtp-rx`, `rtp-play`, `rtp-tx`, `clock-info` in `/usr/bin` (@kap-plattform-rezept).],
     [`swupdate`, `swupdate-www`, `u-boot-env`, `libubootenv-bin`, `hwrevision`, `swupdate-ab-select`, `update-confirm`], [Updates (aus `meta-bbb-swupdate`).],
     [`ssh-server-dropbear`, `tools-debug`], [Zugang und `gdbserver` (aus `local.inc`).],
   ),
   caption: [Was `bbb-image` zu `core-image-minimal` hinzufügt.],
 )
 
-Das Modul für USB-Audio muss ausdrücklich in die Liste. Die Maschine empfiehlt zwar `kernel-modules`, das wirkt aber nur über `packagegroup-base`, und die ist in `core-image-minimal` nicht enthalten. Die Version des Images steht in `/etc/bbb-version` (`BBB_VERSION`, Standard 0.1.0).
+Das Modul für USB-Audio muss ausdrücklich in die Liste. Die Maschine empfiehlt zwar `kernel-modules`, das wirkt aber nur über `packagegroup-base`, und die ist in `core-image-minimal` nicht enthalten. Die Version des Images steht in `/etc/bbb-version` (`BBB_VERSION` in `meta-bbb/conf/layer.conf`). 0.2.0 ist die erste mit dem Stack im Image.
 
 Das System startet mit `sysvinit`. Die Skripte in `/etc/init.d` laufen im Runlevel 5 nach ihren Namen sortiert:
 
@@ -141,6 +143,49 @@ Das System startet mit `sysvinit`. Die Skripte in `/etc/init.d` laufen im Runlev
 )
 
 Die eigenen Init-Skripte folgen dem Muster von Dropbear: `start-stop-daemon -S -b -m -p /var/run/<name>.pid`. `-b` schickt das Programm in den Hintergrund, sonst bliebe der Start stehen. `-m -p` legt die PID-Datei an, über die `stop` den richtigen Prozess findet. Danach setzt `chrt -f -p 40` die Priorität. Ein Stolperstein dabei: BusyBox schreibt die PID-Datei bei `-b` womöglich erst nach der Rückkehr, das Skript wartet deshalb kurz darauf.
+
+== Das Rezept für den Stack <kap-plattform-rezept>
+
+Das Rezept `meta-bbb/recipes-multimedia/polenta-aes67/polenta-aes67_git.bb` holt den Stack aus seinem eigenen Repository und baut ihn mit der Klasse `cmake`:
+
+```
+LICENSE = "MIT"
+LIC_FILES_CHKSUM = "file://LICENSE;md5=7ffc3c21..."
+SRC_URI = "git://github.com/polaris/polenta-aes67.git;protocol=https;branch=master"
+SRCREV = "c67b8ba7c09df5cf60b511c70d39fad2b5aa8750"
+PV = "0.1.0+git"
+DEPENDS = "alsa-lib"
+inherit cmake
+EXTRA_OECMAKE = "-DAES67_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo"
+```
+
+#figure(
+  table(
+    columns: (auto, 1fr),
+    table.header[Zeile][Warum],
+    [`LIC_FILES_CHKSUM`], [Prüfsumme der Lizenzdatei. Ändert sich der Text, bricht der Build ab, und jemand muss die neue Lizenz ansehen.],
+    [`SRC_URI`, `SRCREV`], [Öffentliches Repository über HTTPS, also ohne SSH-Schlüssel im Build. Der Commit ist fest, siehe die Entscheidung unten.],
+    [`PV`], [Version aus `project()` in CMake; `+git` zeigt, dass der Stand aus Git kommt. Im Paket steht daraus `0.1.0+git0+c67b8ba7c0`.],
+    [`DEPENDS`], [`rtp-play` braucht die Header und die Bibliothek von ALSA zum Bauen. Die Abhängigkeit zur Laufzeit (`alsa-lib`, `libstdc++`) findet Yocto selbst.],
+    [`inherit cmake`], [Konfigurieren, bauen und `cmake --install` mit der Toolchain von Yocto. Die Install-Regel in `apps/CMakeLists.txt` legt die Programme nach `/usr/bin`.],
+    [`EXTRA_OECMAKE`], [Derselbe Build-Typ wie das Preset `bbb`, also dieselbe Optimierung wie bei den gemessenen Programmen. Die Tests schalten sich beim Cross-Build selbst ab; die Zeile sagt es ausdrücklich.],
+  ),
+  caption: [Die Zeilen des Rezepts.],
+)
+
+`S` fehlt im Rezept. Seit Yocto 5.2 entpackt der Git-Fetcher nach `${UNPACKDIR}/${BP}`, und genau dort sucht `S` ohnehin. Ältere Anleitungen setzen noch `S = "${WORKDIR}/git"`.
+
+Yocto teilt das Ergebnis in Pakete. `polenta-aes67` enthält die fünf Programme, gestrippt zusammen etwa 380 KB; die Debug-Informationen aus `-g` landen in `polenta-aes67-dbg`. `bitbake polenta-aes67` baut es ohne Warnungen von Compiler und QA.
+
+#entscheidung(
+  [Fester Commit im Rezept],
+  lage: [Das Rezept muss sagen, welchen Stand des Stacks es baut.],
+  optionen: [`SRCREV = "${AUTOREV}"` (immer der neueste Commit); fester `SRCREV`; `externalsrc` auf das Submodul im Labor.],
+  wahl: [Fester `SRCREV`, gleich dem Stand des Submoduls `aes67/`. Ein neuer Stand des Stacks ist eine bewusste Änderung im Labor: erst im Submodul pushen, dann `SRCREV` und Submodul gemeinsam nachziehen.],
+  beleg: [Dasselbe Labor baut morgen dasselbe Image. `AUTOREV` fragt bei jedem Parsen GitHub und baut still einen anderen Stand; `externalsrc` hinge vom Arbeitsverzeichnis ab, auch von nicht committeten Änderungen.],
+)
+
+Die Programme unter `/usr/bin` findet die Shell über `PATH`. Neuere Stände aus der Entwicklung liegen weiter unter `/data` und werden mit vollem Pfad gestartet, also `/data/rtp-play`. So ist immer klar, welcher Stand läuft.
 
 == Partitionen, Start und Updates
 
@@ -258,7 +303,7 @@ Der Ablauf bei einer Änderung: übersetzen und testen auf dem PC, übersetzen m
     [`/sys/kernel/tracing`], [`ftrace` ohne `trace-cmd`: Ereignisse, Function-Tracer. Die Funde zur qdisc und zum USB-Weg stammen von hier.],
     [`fw_printenv`, `fw_setenv`], [U-Boot-Umgebung: Seite, Update-Status.],
     [`gdbserver`], [Debuggen vom PC aus.],
-    [`clock-info`, `sap-list`, `rtp-rx`], [Eigene Werkzeuge zur Diagnose.],
+    [`clock-info`, `sap-list`, `rtp-rx`], [Eigene Werkzeuge zur Diagnose, aus dem Paket `polenta-aes67`.],
   ),
   caption: [Werkzeuge auf dem Board.],
 )
@@ -272,4 +317,5 @@ BusyBox stellt die meisten Grundbefehle. Einige Optionen fehlen, etwa `timeout`,
   [Warum musste das USB-Audio-Modul ausdrücklich ins Image?],
   [Warum ändert sich nach jedem Update der SSH-Schlüssel des Boards?],
   [Wann braucht es ein neues SDK?],
+  [Warum baut das Rezept einen festen Commit und nicht immer den neuesten?],
 )

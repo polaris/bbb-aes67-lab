@@ -1398,3 +1398,19 @@ Vorgehen:
 Was gleich blieb: CMake-Projekt, Namespace und Include-Pfad heißen weiter `aes67`, das beschreibt den Code. Die Konformitätsliste zog mit um, weil sie den Stack beschreibt und mit ihm wächst; Laborbuch, Handbuch und Tour bleiben hier, weil sie das ganze System mit Board, Yocto und Messungen beschreiben.
 
 Für die Arbeit heißt das: Änderungen am Stack werden im Submodul committet und gepusht, danach im Labor der neue Stand des Submoduls. Klonen mit `git clone --recurse-submodules`.
+
+### Rezept polenta-aes67 und Image 0.2.0
+
+Das Rezept `meta-bbb/recipes-multimedia/polenta-aes67/polenta-aes67_git.bb` holt den Stack per HTTPS aus GitHub, mit festem `SRCREV` (gleich dem Stand des Submoduls, `c67b8ba`), und baut ihn mit `inherit cmake`. `DEPENDS = "alsa-lib"` für `rtp-play`; Build-Typ `RelWithDebInfo` wie das Preset `bbb`; Tests aus. `S` braucht es unter Wrynose nicht mehr, der Git-Fetcher entpackt nach `${UNPACKDIR}/${BP}`.
+
+- `bitbake polenta-aes67`: ohne Warnungen von Compiler und QA. Das Paket enthält die fünf Programme in `/usr/bin`, gestrippt zusammen 380 KB, Laufzeitabhängigkeiten `alsa-lib`, `glibc`, `libgcc`, `libstdc++`.
+- `bbb-image` installiert das Paket, `BBB_VERSION` steht auf 0.2.0. Die Update-Datei hat 39 MB.
+- Auf dem Board (Seite A, 0.2.0): `sap-list` findet den AVIO, `rtp-rx -f /data/avio.sdp -d 5` 4975 Pakete ohne Verlust, Paketalter 1,09 bis 1,15 ms. `rtp-play -f /data/avio.sdp -d 20 -r 70` 19 986 Pakete, 0 verloren, 0 Underruns.
+
+Entscheidung: fester `SRCREV` statt `AUTOREV` oder `externalsrc`. Dasselbe Labor baut so dasselbe Image; ein neuer Stand des Stacks wird bewusst nachgezogen, zusammen mit dem Submodul. Neuere Stände zum Ausprobieren kommen weiter per `scp` nach `/data` und werden mit vollem Pfad gestartet.
+
+Zwei Funde dabei:
+
+- **Update hing an der seriellen Konsole.** Der erste Upload blieb stehen: Der Webserver von SWUpdate lief mit 100 % CPU, auf die freie Partition wurde nichts geschrieben. `stop` beendete ihn nicht; erst `kill -9` und ein Neustart des Dienstes halfen, danach ging der Upload in 8 s durch. Der anschließende Neustart blieb in `rc 6` bei `stty onlcr` hängen (`set_termios` wartet, bis die Ausgabe leer ist). Die UART sendete nicht mehr: Der Zähler in `/proc/tty/driver/serial` stand bei `tx:7901`, am Empfang liefen Breaks ein (`brk:245`, jeder löst eine SysRq-Hilfe aus). `tcflow(TCOON)` half nicht, es war also kein XOFF. Der Neustart ging dann per SysRq `s`, `u`, `b`. Ursache offen; Kandidaten sind die Empfangsleitung des seriellen Adapters und der Treiber der UART unter RT.
+- **rtp-play direkt nach rtp-rx.** Gleich nach dem Ende von `rtp-rx` gestartet, bekam `rtp-play` nach 2,4 s keine Pakete mehr. Vermutlich hat der Switch das IGMP-Leave von `rtp-rx` nach dem Join von `rtp-play` verarbeitet. Mit 5 s Pause lief es sauber. Nicht weiter geprüft.
+

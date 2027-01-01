@@ -5,7 +5,7 @@
 
 = Ausblick <kap-ausblick>
 
-Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, und die meisten Stolpersteine sind verstanden. Schritt 7 hat begonnen: Der Abgleich mit AES67 ist gemacht, L16 und der Sender mit Optionen sind fertig, `rtp-play` ist für den Betrieb als Dienst vorbereitet, und der Stack hat ein eigenes Repository. Dieses Kapitel sammelt, was offen ist, und schaut auf die beiden nächsten Etappen: Schritt 7 und Zephyr auf dem STM32.
+Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, und die meisten Stolpersteine sind verstanden. Schritt 7 hat begonnen: Der Abgleich mit AES67 ist gemacht, L16 und der Sender mit Optionen sind fertig, `rtp-play` ist für den Betrieb als Dienst vorbereitet, der Stack hat ein eigenes Repository, und ein Rezept bringt ihn ins Image. Dieses Kapitel sammelt, was offen ist, und schaut auf die beiden nächsten Etappen: Schritt 7 und Zephyr auf dem STM32.
 
 == Offene Punkte
 
@@ -42,7 +42,7 @@ Schritt 7 macht aus dem Labor ein vorzeigbares System. Am Ende soll ein frisch b
 + Den Stack mit seiner Geschichte in ein eigenes Repository auslagern. Erledigt: `polenta-aes67` auf GitHub. `git filter-repo` hat nur den Ordner `aes67/` und die Konformitätsliste behalten, mit den 16 Commits, die sie ändern; der Ordner wurde zur neuen Wurzel. Im Labor steht an seiner Stelle ein Submodul am selben Pfad.
 + Abgleich mit AES67: Was fehlt, ist es Pflicht oder optional? Erledigt, das Ergebnis steht in `aes67/docs/aes67-konformitaet.md`. L16 ist umgesetzt, Unicast mit SIP zurückgestellt.
 + Entscheiden, was `rtp-play` als Dienst von `rtp-rx` übernimmt. Erledigt: den SSRC-Filter und die Zählung der Verluste, beide als Module im Kern; `rtp-rx` bleibt Diagnosewerkzeug.
-+ Ein Rezept in `meta-bbb` mit `inherit cmake`, Init-Skript und Konfigurationsdatei (welcher Strom, welche Latenz).
++ Ein Rezept in `meta-bbb` mit `inherit cmake`, Init-Skript und Konfigurationsdatei (welcher Strom, welche Latenz). Das Rezept ist fertig (@kap-plattform-rezept), das Image 0.2.0 mit dem Stack läuft auf dem Board; Init-Skript und Konfiguration fehlen noch.
 + Image bauen und per SWUpdate einspielen.
 + README, Lizenz und Anleitung fertigstellen; entscheiden, was öffentlich auf GitHub kommt.
 

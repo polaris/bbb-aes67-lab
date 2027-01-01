@@ -83,7 +83,7 @@ Der Weg hat zwei Phasen (@abb-fahrplan). Der BBB ist die Linux-Referenz: Dort en
     [4], [Zeitbezug: Paketalter, PHC direkt lesen, Neustart des AVIO], [fertig],
     [5], [Senden, `rtp-tx`; dazu PREEMPT_RT und eigene TX-Queues], [fertig],
     [6], [Wiedergabe über USB-Audio, `rtp-play`], [fertig],
-    [7], [Aufräumen und veröffentlichen: Rezept, Dienste, eigenes Repository für den Stack], [offen],
+    [7], [Aufräumen und veröffentlichen: Rezept, Dienste, eigenes Repository für den Stack], [begonnen],
   ),
   caption: [Schritte der Phase 1 (`PLAN-aes67.md`).],
 )
@@ -296,7 +296,7 @@ Die 10 ms verteilen sich so:
   caption: [Programme auf dem BBB. „FIFO n“ ist die Echtzeitpriorität SCHED_FIFO; die Interrupt-Threads des Kernels laufen mit 50.],
 )
 
-Die eigenen Programme liegen unter `/data` auf der eMMC und überleben ein Update. Die Dienste startet `sysvinit` über die Skripte in `/etc/init.d`.
+Die eigenen Programme kommen seit Version 0.2.0 des Images aus dem Paket `polenta-aes67` und liegen unter `/usr/bin`. Während der Entwicklung liegen neuere Stände zusätzlich unter `/data` auf der eMMC, die ein Update überlebt; sie werden mit vollem Pfad gestartet. Die Dienste startet `sysvinit` über die Skripte in `/etc/init.d`.
 
 == Wo was liegt <kap-ueberblick-repo>
 
@@ -308,7 +308,8 @@ bbb-aes67-lab/                      Git-Repository, Zweig aes67
 ├── meta-bbb/                       eigener Yocto-Layer
 │   ├── recipes-kernel/linux/       Kernel: RT, CPTS, mqprio, USB-Audio
 │   ├── recipes-connectivity/       linuxptp (Konfiguration, Dienste), eth-queues
-│   └── recipes-core/               Image bbb-image, irq-prio
+│   ├── recipes-core/               Image bbb-image, irq-prio
+│   └── recipes-multimedia/         polenta-aes67 (der Stack)
 ├── meta-bbb-swupdate/              Layer für SWUpdate und das A/B-Update
 ├── aes67/                          Submodul polenta-aes67: der Stack (CMake)
 │   ├── core/                       portabler Kern: Protokolle, Zeit, Puffer
@@ -323,7 +324,7 @@ bbb-aes67-lab/                      Git-Repository, Zweig aes67
 ```
 ]
 
-Der Stack liegt seit Schritt 7 in einem eigenen Repository, `polenta-aes67` auf GitHub. Das Labor bindet es als Git-Submodul unter `aes67/` ein; geklont wird deshalb mit `git clone --recurse-submodules`. Als Nächstes holt ein Rezept in `meta-bbb` den Stack ins Image. Außerhalb des Repositorys liegen der Yocto-Build unter `~/bitbake-builds/poky-wrynose` und das SDK unter `~/sdk/bbb-6.0.4`. Auf dem Board liegen die Konfiguration von PTP unter `/etc/linuxptp/ptp4l.conf` und die eigenen Programme unter `/data`.
+Der Stack liegt seit Schritt 7 in einem eigenen Repository, `polenta-aes67` auf GitHub. Das Labor bindet es als Git-Submodul unter `aes67/` ein; geklont wird deshalb mit `git clone --recurse-submodules`. Das Rezept `meta-bbb/recipes-multimedia/polenta-aes67` holt den Stack von dort ins Image. Außerhalb des Repositorys liegen der Yocto-Build unter `~/bitbake-builds/poky-wrynose` und das SDK unter `~/sdk/bbb-6.0.4`. Auf dem Board liegen die Konfiguration von PTP unter `/etc/linuxptp/ptp4l.conf` und die eigenen Programme unter `/data`.
 
 == Wichtige Funde auf einen Blick <kap-ueberblick-stand>
 

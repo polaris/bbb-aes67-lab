@@ -144,7 +144,7 @@ Die TX-Queue eines Pakets folgt aus seiner Priorität im Socket, und die setzt `
 == Zu Kapitel 5: Plattform <antworten-5>
 
 #fa(1)[Warum kommt der eigene Code heute über `scp` aufs Board und nicht über das Image?][
-Weil er sich oft ändert. Ein neues Image zu bauen dauert Minuten, und das Update startet das Board neu, auf der anderen Seite A oder B. Mit dem SDK übersetzen, nach `/data` kopieren und starten dauert dagegen Sekunden. `/data` überlebt jedes Update, die Programme bleiben also auch nach einem Seitenwechsel da. Sobald der Stack fertig ist, kommt er in Schritt 7 als Rezept mit Diensten und Konfiguration ins Image (@abb-wege).
+Weil er sich oft ändert. Ein neues Image zu bauen dauert Minuten, und das Update startet das Board neu, auf der anderen Seite A oder B. Mit dem SDK übersetzen, nach `/data` kopieren und starten dauert dagegen Sekunden. `/data` überlebt jedes Update, die Programme bleiben also auch nach einem Seitenwechsel da. Seit Schritt 7 bringt zusätzlich ein Rezept einen festen Stand ins Image, nach `/usr/bin` (@kap-plattform-rezept). Der Weg über `/data` bleibt für alles, was noch ausprobiert wird (@abb-wege).
 ]
 
 #fa(2)[Was steht in `conf/local.inc`, und warum dort und nicht in `local.conf`?][
@@ -165,6 +165,10 @@ Dropbear erzeugt seinen Schlüssel beim ersten Start und legt ihn im Root-Dateis
 
 #fa(6)[Wann braucht es ein neues SDK?][
 Wenn sich ändert, wogegen der eigene Code gebaut wird. Das SDK enthält ein Abbild des Boards mit den Bibliotheken und Headern aller Pakete im Image. Kommt ein Paket mit einer Bibliothek dazu, die der Code nutzt, fehlt sie im alten SDK. So war es mit `alsa-lib` für `rtp-play`. Dasselbe gilt, wenn Compiler oder Bibliotheken des Images eine neue Version bekommen, etwa nach einem Update von Yocto; dann passt das alte SDK nicht mehr zum Board. Gebaut wird es mit `bitbake bbb-image -c populate_sdk`.
+]
+
+#fa(7)[Warum baut das Rezept einen festen Commit und nicht immer den neuesten?][
+Damit ein Image nachvollziehbar bleibt. Mit `SRCREV = "${AUTOREV}"` fragt bitbake bei jedem Parsen GitHub nach dem neuesten Commit und baut still einen anderen Stand, sobald jemand pusht. Zwei Builds desselben Labors könnten dann verschiedene Programme enthalten, und ein Fehler auf dem Board ließe sich keinem Stand zuordnen. Mit festem `SRCREV` ist ein neuer Stand des Stacks eine sichtbare Änderung im Labor, zusammen mit dem Submodul `aes67/`. Die Version im Paket zeigt ihn an: `0.1.0+git0+c67b8ba7c0` (@kap-plattform-rezept).
 ]
 
 == Zu Kapitel 6: Software-Architektur <antworten-6>
