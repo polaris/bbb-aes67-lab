@@ -1,0 +1,32 @@
+# Settings of the service rtp-play (/etc/init.d/rtp-play).
+#
+# This file belongs to the image and is replaced by every update.
+# For your own settings copy it to /data/rtp-play.conf and change them
+# there. That file is read after this one and survives updates.
+
+# yes: start at boot. Anything else: the service does nothing.
+RTP_PLAY_ENABLED=yes
+
+# Which stream: the first SAP announcement whose session name contains
+# this text (rtp-play -n). An empty text takes the first stream.
+RTP_PLAY_NAME="AVIO"
+
+# Or an SDP file (rtp-play -f). If set, it wins over RTP_PLAY_NAME.
+RTP_PLAY_SDP=""
+
+# ALSA device (-D), latency in ms (-l), first stream channel (-c).
+RTP_PLAY_DEVICE="hw:CODEC"
+RTP_PLAY_LATENCY_MS=10
+RTP_PLAY_CHANNEL=0
+
+# SCHED_FIFO priority (-r): above the IRQ threads (50), below USB (80).
+RTP_PLAY_PRIO=70
+
+# Network interface (-i).
+RTP_PLAY_IFACE=eth0
+
+# Further options, for example "-T 10".
+RTP_PLAY_ARGS=""
+
+# The program. A newer build can be tried with /data/rtp-play.
+RTP_PLAY_BIN=/usr/bin/rtp-play
