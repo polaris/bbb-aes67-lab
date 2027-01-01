@@ -27,7 +27,7 @@ Der eigene Code liegt unter `aes67/` und umfasst etwa 6600 Zeilen C++17 mit Head
       kasten(fill: hell(farbe.sap))[`alsa` \ #klein[Ausgabe, eigene Bibliothek]],
       grid.cell(colspan: 5, align(left, text(weight: "bold")[Kern (`core/`): portabel, ohne Betriebssystem])),
       kasten(fill: hell(farbe.usb))[`sdp`, `sap`, \ `sap_directory`],
-      kasten(fill: hell(farbe.usb))[`rtp`, `rtp_stats`],
+      kasten(fill: hell(farbe.usb))[`rtp`, `rtp_stats`, \ `ssrc_filter`],
       kasten(fill: hell(farbe.usb))[`rtp_time`, \ `ptp_mgmt`],
       kasten(fill: hell(farbe.usb))[`playout`, \ `resampler`],
       kasten(fill: hell(farbe.usb))[`pcm`, `l24`, \ `sine`, `wav`],
@@ -51,7 +51,7 @@ Der eigene Code liegt unter `aes67/` und umfasst etwa 6600 Zeilen C++17 mit Head
     table.header[Regel][Wie sie durchgesetzt wird],
     [C++17, keine Header des Betriebssystems.], [Nur Header der Standardbibliothek. Eine Suche über `core/` findet nichts anderes.],
     [Keine Ausnahmen, kein RTTI.], [`-fno-exceptions -fno-rtti` für `aes67-core` in `core/CMakeLists.txt`. Ein `throw` oder `dynamic_cast` bricht den Build ab.],
-    [Keine Speicheranforderung im Paketpfad.], [Die Module des Paketpfads (`rtp`, `rtp_stats`, `rtp_time`, `pcm`, `l24`, `playout`, `resampler`) nutzen nur feste Puffer. `sine` legt seine Tabelle einmal im Konstruktor an, danach nicht mehr. SDP, SAP und `ptp_mgmt` nutzen `std::string` und `std::vector` beim Parsen, das läuft selten und nicht pro Paket.],
+    [Keine Speicheranforderung im Paketpfad.], [Die Module des Paketpfads (`rtp`, `rtp_stats`, `ssrc_filter`, `rtp_time`, `pcm`, `l24`, `playout`, `resampler`) nutzen nur feste Puffer. `sine` legt seine Tabelle einmal im Konstruktor an, danach nicht mehr. SDP, SAP und `ptp_mgmt` nutzen `std::string` und `std::vector` beim Parsen, das läuft selten und nicht pro Paket.],
     [Puffer und Zeitstempel hinein, Ergebnisse heraus.], [Schnittstellen nehmen `const uint8_t*` und Länge oder fertige Zeiten. Die Plattform liefert beides.],
     [Warnungen ernst nehmen.], [`-Wall -Wextra -Wpedantic` für alles. Die Builds laufen ohne Warnung.],
   ),
@@ -70,6 +70,7 @@ Der eigene Code liegt unter `aes67/` und umfasst etwa 6600 Zeilen C++17 mit Head
     [`sap_directory`], [Verzeichnis der angekündigten Ströme: neu, geändert, aufgefrischt, gelöscht, abgelaufen.], [185],
     [`rtp`], [RTP-Kopf lesen (`parse_rtp()`) und schreiben (`write_rtp_header()`).], [125],
     [`rtp_stats`], [Statistik nach RFC 3550, Anhang A.1 und A.8: Verluste, Vertauschungen, Duplikate, Jitter.], [215],
+    [`ssrc_filter`], [Bei einer Quelle (SSRC) bleiben, eine andere erst nach 500 ms Stille annehmen.], [85],
     [`rtp_time`], [PTP-Zeit, Samples und RTP-Zeitstempel ineinander umrechnen, Paketalter.], [110],
     [`ptp_mgmt`], [Management-Nachricht von PTP bauen und die Antwort `PARENT_DATA_SET` lesen.], [180],
     [`playout`], [Abspielpuffer: Samples nach Zeitstempel ablegen, fortlaufend lesen.], [205],
@@ -96,7 +97,7 @@ Welches Programm welche Module nutzt:
     [`sdp`], [✓], [✓], [✓], [], [],
     [`sap`, `sap_directory`], [über `stream_source`], [`sap`], [über `stream_source`], [✓], [],
     [`rtp`], [✓], [✓], [✓], [], [],
-    [`rtp_stats`], [✓], [], [], [], [],
+    [`rtp_stats`, `ssrc_filter`], [✓], [], [✓], [], [],
     [`rtp_time`], [✓], [✓], [✓], [], [✓],
     [`ptp_mgmt`], [], [✓], [], [], [],
     [`playout`, `resampler`], [], [], [✓], [], [],
@@ -150,11 +151,11 @@ Wo es auf Zeit ankommt, ist der Speicher fest. `PlayoutBuffer` bekommt seinen Sp
 
 === Zustand in Klassen, Rechnung in Funktionen
 
-Was einen Zustand hat, ist eine Klasse: `RtpStats`, `SapDirectory`, `PlayoutBuffer`, `Resampler`, `DriftController`. Reine Umrechnungen sind freie Funktionen: `rtp_timestamp()`, `decode_samples()`, `parse_sdp()`. Eine Ausnahme mit gutem Grund ist `Dither16`: Der Zufallsgenerator hat einen Zustand, deshalb ist er eine kleine Klasse, die der Aufrufer besitzt. Das hält die Klassen klein und die Funktionen leicht testbar.
+Was einen Zustand hat, ist eine Klasse: `RtpStats`, `SsrcFilter`, `SapDirectory`, `PlayoutBuffer`, `Resampler`, `DriftController`. Reine Umrechnungen sind freie Funktionen: `rtp_timestamp()`, `decode_samples()`, `parse_sdp()`. Eine Ausnahme mit gutem Grund ist `Dither16`: Der Zufallsgenerator hat einen Zustand, deshalb ist er eine kleine Klasse, die der Aufrufer besitzt. Das hält die Klassen klein und die Funktionen leicht testbar.
 
 == Tests
 
-Die Tests laufen nur auf dem PC (`ctest --preset native`), acht Programme mit zusammen 68 Testfunktionen. Es gibt kein Framework: `tests/check.hpp` bringt `CHECK`, `CHECK_EQ` und `CHECK_STR`, jedes Testprogramm gibt am Ende zurück, ob etwas fehlschlug.
+Die Tests laufen nur auf dem PC (`ctest --preset native`), neun Programme mit zusammen 73 Testfunktionen. Es gibt kein Framework: `tests/check.hpp` bringt `CHECK`, `CHECK_EQ` und `CHECK_STR`, jedes Testprogramm gibt am Ende zurück, ob etwas fehlschlug.
 
 #figure(
   table(
@@ -164,6 +165,7 @@ Die Tests laufen nur auf dem PC (`ctest --preset native`), acht Programme mit zu
     [`test-sap`], [Pakete aus dem Mitschnitt, Fehler im Kopf, Lebenslauf eines Eintrags im Verzeichnis bis zur Frist, Bauen und wieder Lesen, Hash.],
     [`test-rtp`], [Pakete aus dem Mitschnitt, Varianten des Kopfs, L24, WAV-Kopf, Statistik bei Verlust, Überlauf, Sprung im Zeitstempel und Jitter, Sinus: Tabelle und `fill()` liefern dieselben Werte wie `at()` und weichen um höchstens 1 von der Formel ab, bei 48 und 96 kHz.],
     [`test-pcm`], [Namen der Formate, L16 auf die 24-Bit-Skala, Dither: höchstens 1 LSB Fehler, im Mittel ohne Versatz, ändert nur einen Teil der Samples; Begrenzung an den Rändern; L24 bleibt unverändert.],
+    [`test-ssrc_filter`], [Erste Quelle, zweite Quelle wird abgewiesen, solange die erste sendet, Wechsel genau nach der Frist, abgewiesene Pakete verlängern die Frist nicht, Uhr läuft rückwärts.],
     [`test-rtp_time`], [Epoche, 1 ms = 48 Samples, Rundung, Überlauf bei 2#super[32], Versatz, Paketalter, Rückrechnung.],
     [`test-ptp_mgmt`], [Anfrage an `ptp4l` und Antwort `PARENT_DATA_SET`, auch fehlerhafte.],
     [`test-playout`], [Reihenfolge, Lücke als Stille, verspätete und zu frühe Pakete, Überlauf, Springen der Leseposition, Kapazität.],
@@ -176,7 +178,7 @@ Die Tests laufen nur auf dem PC (`ctest --preset native`), acht Programme mit zu
 
 *Fehler durch Tests gefunden.* Zwei Beispiele: Der Abspielpuffer verlor beim Überlauf des Zeitstempels den Anschluss, solange seine Kapazität keine Zweierpotenz war. Und der Test des Resamplers zeigte, dass er bei 10 kHz weit ungenauer ist als erwartet; das ist eine Grenze des Verfahrens, kein Fehler im Code. Beide Male war der Test zuerst da.
 
-*Speicherfehler.* Bis Schritt 5 liefen die Tests zusätzlich mit AddressSanitizer und UndefinedBehaviorSanitizer, ohne Befund. Die drei neueren Testprogramme (Puffer, Resampler, `pcm`) liefen so noch nicht.
+*Speicherfehler.* Bis Schritt 5 liefen die Tests zusätzlich mit AddressSanitizer und UndefinedBehaviorSanitizer, ohne Befund. Die vier neueren Testprogramme (Puffer, Resampler, `pcm`, `ssrc_filter`) liefen so noch nicht.
 
 Was die Tests nicht abdecken: die Plattformschicht und die Programme. Die prüfen die Läufe auf dem Board, mit dem AVIO als Gegenstelle.
 

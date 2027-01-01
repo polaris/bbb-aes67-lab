@@ -5,7 +5,7 @@
 
 = Ausblick <kap-ausblick>
 
-Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, und die meisten Stolpersteine sind verstanden. Schritt 7 hat begonnen: Der Abgleich mit AES67 ist gemacht, L16 und der Sender mit Optionen sind fertig. Dieses Kapitel sammelt, was offen ist, und schaut auf die beiden nächsten Etappen: Schritt 7 und Zephyr auf dem STM32.
+Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, und die meisten Stolpersteine sind verstanden. Schritt 7 hat begonnen: Der Abgleich mit AES67 ist gemacht, L16 und der Sender mit Optionen sind fertig, und `rtp-play` ist für den Betrieb als Dienst vorbereitet. Dieses Kapitel sammelt, was offen ist, und schaut auf die beiden nächsten Etappen: Schritt 7 und Zephyr auf dem STM32.
 
 == Offene Punkte
 
@@ -17,7 +17,6 @@ Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, u
     [Unicast mit SIP], [Pflicht laut AES67, auch ohne SIP-Server. Großer Brocken, und es fehlt ein Gegenüber zum Testen. Zurückgestellt (`docs/aes67-konformitaet.md`).], [1],
     [PICS ausfüllen], [Konformität erklärt man mit dem Formular aus AES67, Annex G. Dafür müsste die Norm vorliegen.], [1],
     [Zeitskala ARB], [Prüfen, ob AES67 sie zulässt.], [2],
-    [`rtp-play` als Dienst], [Entscheiden, ob es Statistik und den Umgang mit SSRC-Wechseln von `rtp-rx` übernimmt.], [7],
     [Warnung bei kleiner Latenz], [`rtp-play` soll warnen, wenn die Latenz nicht größer ist als Paketzeit + 7 ms.], [7],
     [Anmelden ohne Passwort], [Vor einer Veröffentlichung abschalten.], [5],
     [Neuere Tests ohne Sanitizer], [Tests von Puffer, Resampler und `pcm` mit ASan und UBSan laufen lassen.], [6],
@@ -42,7 +41,7 @@ Schritt 7 macht aus dem Labor ein vorzeigbares System. Am Ende soll ein frisch b
 
 + Den Stack mit seiner Geschichte in ein eigenes Repository auslagern. Mit `git filter-repo` bleiben nur der Ordner `aes67/` und die Commits, die ihn ändern; der Ordner wird zur neuen Wurzel.
 + Abgleich mit AES67: Was fehlt, ist es Pflicht oder optional? Erledigt, das Ergebnis steht in `docs/aes67-konformitaet.md`. L16 ist umgesetzt, Unicast mit SIP zurückgestellt.
-+ Entscheiden, was `rtp-play` als Dienst von `rtp-rx` übernimmt.
++ Entscheiden, was `rtp-play` als Dienst von `rtp-rx` übernimmt. Erledigt: den SSRC-Filter und die Zählung der Verluste, beide als Module im Kern; `rtp-rx` bleibt Diagnosewerkzeug.
 + Ein Rezept in `meta-bbb` mit `inherit cmake`, Init-Skript und Konfigurationsdatei (welcher Strom, welche Latenz).
 + Image bauen und per SWUpdate einspielen.
 + README, Lizenz und Anleitung fertigstellen; entscheiden, was öffentlich auf GitHub kommt.

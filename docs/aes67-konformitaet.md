@@ -90,6 +90,16 @@ Wörtlich geprüft sind die Aussagen zu L16/L24, 48 kHz, Puffer, IGMPv2, DiffSer
 | L24, 2 Kanäle, 333 µs | 10 ms | 264 verspätet, 9 Resyncs |
 | L24, 2 oder 8 Kanäle, 250 µs | 10 ms | Underruns und Stille |
 
+Wechsel der Quelle (RFC 3550, 8.2; keine Anforderung von AES67, aber nötig für einen Dienst), `rtp-play` mit 10 ms Latenz und `rtp-rx` parallel, je 30 s. Ein zweiter Sender B sendet 6 s lang auf dieselbe Adresse, danach startet Sender A neu und bekommt eine neue SSRC:
+
+| Fall | `rtp-play` | `rtp-rx` |
+| --- | --- | --- |
+| Neustart von A, ohne B | Wechsel nach 1062 ms Stille, 0 verspätet, 0 Underruns, kein Resync | Wechsel nach 1058 ms, 0 verloren |
+| B gleichzeitig mit A, nur `rtp-play` | alle 5999 Pakete von B abgewiesen, 19 Pakete teilweise verspätet | – |
+| B gleichzeitig mit A, beide Empfänger | B abgewiesen; 1152 verspätet, 2 Underruns | B abgewiesen; 8202 Pakete im Socket verworfen |
+
+Die Störungen mit B kommen von der Last: Zwei Sender und zwei Empfänger teilen sich einen Kern. Im Betrieb ist ein zweiter Sender ein anderes Gerät.
+
 ## Grenzen auf dem BBB
 
 - **Latenz und Paketzeit.** Ein Paket ist bei der Ankunft schon so alt wie seine Paketzeit, dazu kommen 7 ms im ALSA- und USB-Puffer des UCA202. Die Latenz von `rtp-play` muss deshalb größer sein als Paketzeit + 7 ms, mit etwas Reserve. Bei 4 ms reichen 12 ms nicht, 20 ms schon.

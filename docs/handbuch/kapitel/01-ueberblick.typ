@@ -37,7 +37,7 @@ Der Stack deckt den Teil von AES67 ab, den Dante im AES67-Modus braucht, in beid
     [RTCP], [Fehlt; eintreffendes RTCP stört nicht.], [Empfohlen, nicht Pflicht. Tolerieren ist Pflicht und erfüllt.],
     [Erkennung], [Nur SAP, kein mDNS/DNS-SD.], [AES67 nennt mehrere Verfahren, schreibt aber keines vor.],
     [PTP], [Den Client stellt `ptp4l`, nicht der Stack.], [Pflicht: Default Profile nach IEEE 1588-2008, nur Slave ist erlaubt. Unter Zephyr eine offene Frage (Fahrplan).],
-    [`rtp-play`], [Keine Statistik nach RFC 3550 (Verlust über Sequenznummern, Jitter), kein ausdrücklicher Umgang mit SSRC-Wechseln, ein Strom zur Zeit, Ausgabe mit 2 Kanälen und 16 Bit wegen des Adapters.], [Aufgabe von Schritt 7: entscheiden, ob `rtp-play` das von `rtp-rx` übernimmt.],
+    [`rtp-play`], [Ein Strom zur Zeit, Ausgabe mit 2 Kanälen und 16 Bit wegen des Adapters. Jitter und Paketalter zeigt nur `rtp-rx`.], [Entschieden: `rtp-rx` bleibt das Diagnosewerkzeug. `rtp-play` hält sich an eine Quelle (SSRC) und zählt Verluste.],
     [Interoperabilität], [Nur mit Dante (AVIO) und dem eigenen Sender getestet.], [--],
   ),
   caption: [Was fehlt oder ungeprüft ist, Stand 31.12.2026. Die vollständige Liste mit Pflicht und Empfehlung, Quellen und Testergebnissen steht in `docs/aes67-konformitaet.md`; sie wird nach jeder Änderung am Stack nachgezogen.],

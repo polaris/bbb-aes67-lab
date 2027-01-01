@@ -1367,3 +1367,20 @@ Alle Tests liefen mit dem eigenen Sender auf demselben Board über Multicast-Loo
 - Bei 1 ms sind alle Pflichtfälle fehlerfrei: L16 und L24, 8 Kanäle mit Kanalwahl in `rtp-play`, Offsets ungleich 0.
 - Bei 4 ms braucht `rtp-play` mehr Latenz als Paketzeit + 7 ms. 20 ms reichen, 12 ms nicht.
 - Bei 250 und 333 µs reicht die CPU nicht für Sender und `rtp-play` auf einem Kern. Wie viel `rtp-play` allein schafft, ist offen.
+
+### rtp-play als Dienst: eine Quelle, gezählte Verluste
+
+Entscheidung: `rtp-rx` bleibt das Diagnosewerkzeug (WAV, Jitter, Paketalter, läuft ohne Audiogerät und ohne Echtzeitpriorität). `rtp-play` übernimmt nur, was ein Dienst braucht:
+
+- **Eine Quelle.** Bisher prüfte `rtp-play` nur den Payload-Typ. Zwei Sender auf derselben Adresse hätten in denselben Puffer geschrieben. Die Logik aus `rtp-rx` ist jetzt das Kernmodul `ssrc_filter`: Es bleibt bei der ersten SSRC und nimmt eine andere erst, wenn die bisherige 500 ms still war. Pakete der fremden Quelle verlängern die Frist nicht. `rtp-rx` nutzt dasselbe Modul.
+- **Verluste.** `rtp-play` führt `RtpStats` mit und zeigt pro Sekunde `lost`, am Ende auch vertauschte und doppelte Pakete, SSRC-Wechsel und abgewiesene Pakete.
+
+Nach einem Neustart des Senders braucht `rtp-play` keinen Resync: Mit `mediaclk:direct` passen die Zeitstempel der neuen Quelle in den Puffer, nur die Sequenznummern beginnen neu.
+
+Test auf dem Board (Sender A, nach 10 s ein zweiter Sender B für 6 s, dann Neustart von A):
+
+- Ohne B: Wechsel nach 1062 ms Stille, 0 verspätet, 0 Underruns, kein Resync. Die 50 880 stillen Frames sind genau die Lücke beim Neustart.
+- Mit B, nur `rtp-play`: alle 5999 Pakete von B abgewiesen, 19 Pakete teilweise verspätet.
+- Mit B und zusätzlich `rtp-rx`: B abgewiesen, aber 1152 verspätete Pakete und 2 Underruns, `rtp-rx` verwirft 8202 Pakete im Socket. Das ist die Last von zwei Sendern und zwei Empfängern auf einem Kern.
+
+Eine Falle beim Testen: Startet ein Empfänger mit `-n` erst nach dem Sender, verpasst er dessen SAP-Ankündigung und wartet auf die nächste, bis zu 30 s. Im ersten Versuch fanden die Empfänger deshalb erst den neu gestarteten Sender A und sahen weder den alten A noch B. Tests mit mehreren Sendern lesen das SDP deshalb aus einer Datei (`-f`).

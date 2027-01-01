@@ -165,7 +165,7 @@ Die Schleife (@abb-tx-schleife) läuft einmal pro Paket, bei 1 ms also 1000-mal 
 
 *Paketalter.* Für jedes Paket rechnet `rtp-rx` die Empfangszeit auf die PTP-Zeit um (Zeitstempel des Kernels minus Versatz) und zieht die PTP-Zeit des ersten Samples ab. Beim AVIO sind das 1,08 bis 1,25 ms: 1 ms Paketlänge plus der Weg durchs Netz und den Kernel.
 
-*Neue SSRC.* Startet der Sender neu, kommt der Strom mit einer neuen SSRC. `rtp-rx` wechselt auf sie, sobald die alte 500 ms lang still war, und beginnt die Statistik neu.
+*Neue SSRC.* Startet der Sender neu, kommt der Strom mit einer neuen SSRC. `rtp-rx` wechselt auf sie, sobald die alte 500 ms lang still war, und beginnt die Statistik neu. Bis dahin zählen Pakete einer anderen SSRC als „wrong stream“. Die Regel steckt im Kernmodul `SsrcFilter` (`core/ssrc_filter.hpp`), das auch `rtp-play` nutzt. Pakete der fremden Quelle verlängern die Frist nicht, sonst könnte ein Störer die eigentliche Quelle nach deren Neustart dauerhaft aussperren.
 
 *SAP bleibt offen.* `rtp-rx` hört weiter auf SAP und meldet, wenn sein Strom gelöscht, geändert oder neu angekündigt wird. Folgen kann es einer neuen Adresse noch nicht.
 
@@ -215,7 +215,7 @@ Eine Schleife mit `poll()` wartet auf zwei Dinge: Pakete am Socket und Platz im 
   caption: [Datenfluss in `rtp-play` (`apps/rtp-play/main.cpp`). Oben der Weg der Samples, unten die Zeitrechnung: `err` ist die Leseposition minus Ziel, daraus springt die Leseposition beim Resync, und der Regler stellt das Verhältnis des Resamplers.],
 ) <abb-play-fluss>
 
-*Seite des Netzes.* Jedes Paket wird gelesen, mit `decode_samples()` aus L16 oder L24 auf 24 Bit gebracht, die beiden gewünschten Kanäle ausgewählt (`-c`, ein Mono-Strom geht auf beide Ausgänge) und an der Stelle seines Zeitstempels in den Abspielpuffer geschrieben.
+*Seite des Netzes.* Jedes Paket wird gelesen und muss zur Quelle passen: Payload-Typ aus dem SDP und dieselbe SSRC wie bisher (`SsrcFilter`, wie bei `rtp-rx`). So mischen sich zwei Sender auf derselben Adresse nie im Puffer. Startet der Sender neu, übernimmt `rtp-play` die neue SSRC nach 500 ms Stille; einen Resync braucht es dafür nicht, denn mit `mediaclk:direct` passen auch die Zeitstempel der neuen Quelle. `RtpStats` zählt nebenbei die Verluste über die Sequenznummern. Dann wird das Paket mit `decode_samples()` aus L16 oder L24 auf 24 Bit gebracht, die beiden gewünschten Kanäle ausgewählt (`-c`, ein Mono-Strom geht auf beide Ausgänge) und an der Stelle seines Zeitstempels in den Abspielpuffer geschrieben.
 
 *Seite der Ausgabe.* Hat ALSA Platz für eine Periode (48 Frames, 1 ms), passiert der Reihe nach:
 
@@ -365,6 +365,8 @@ Standard: Latenz 10 ms, Perioden von 48 Frames, 4 Perioden im ALSA-Puffer, Resyn
     [L16 und L24, 1 ms, 2 und 8 Kanäle, Versatz ungleich 0], [0 verspätet, 0 Stille, 0 Underruns],
     [4 ms, Latenz 20 ms / 12 ms], [fehlerfrei / 1486 von 5003 Paketen teilweise verspätet],
     [250 und 333 µs, Sender auf demselben Board], [Underruns, Stille, Resyncs (@kap-echtzeit)],
+    [Neustart des Senders (neue SSRC)], [Wechsel nach 1,06 s Stille, 0 verspätet, 0 Underruns, kein Resync],
+    [Zweiter Sender auf derselben Adresse], [alle 5999 fremden Pakete abgewiesen],
   ),
   caption: [Messwerte von `rtp-play`.],
 )

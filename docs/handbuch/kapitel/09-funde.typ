@@ -46,6 +46,7 @@ Dieses Kapitel sammelt zum Nachschlagen, was die übrigen Kapitel ausführlich e
     [E23], [Von den Pflichtlücken zuerst L16 schließen, Unicast mit SIP zurückstellen.], [L16 war klein; für SIP fehlt ein Gegenüber zum Testen.], [1, 2],
     [E24], [`rtp-tx` deckt mit Optionen auch die empfohlenen Formate ab.], [Die Empfänger lassen sich ohne fremden Sender prüfen.], [7],
     [E25], [Stand der Konformität in `docs/aes67-konformitaet.md`, nach jeder Änderung nachgezogen.], [Eine Liste mit Quellen statt verstreuter Notizen.], [1],
+    [E26], [`rtp-rx` bleibt Diagnosewerkzeug; `rtp-play` übernimmt nur SSRC-Filter und Verlustzählung, beide aus dem Kern.], [Ein Dienst braucht eine feste Quelle und Zahlen zu Verlusten, aber keine WAV-Dateien und kein Paketalter.], [7],
   ),
   caption: [Alle Entscheidungen. Die mit eigenem Kasten in den Kapiteln: E2, E5 bis E7, E9, E11, E13 bis E16, E21, E22.],
 )
@@ -103,6 +104,8 @@ Stand: *gelöst* heißt, eine Änderung behebt die Ursache. *Umgangen* heißt, d
     [Der Stack deckte nur den Teil von AES67 ab, den Dante braucht.], [Abgleich mit Quellen zur Norm: L16 ist nachgerüstet, Unicast mit SIP fehlt noch.], [offen], [1],
     [Die Norm selbst lag nicht vor.], [Anforderungen aus Vorträgen und Papieren, die sie zitieren; einige Parameter widersprechen sich.], [umgangen], [1],
     [Ob AES67 die Zeitskala ARB zulässt, ist nicht geprüft.], [--], [offen], [2],
+    [`rtp-play` prüfte nur den Payload-Typ, nicht die SSRC.], [Zwei Sender auf einer Adresse hätten sich im Puffer gemischt. `SsrcFilter`.], [gelöst], [7],
+    [Ein Empfänger mit `-n`, der nach dem Sender startet, wartet bis zu 30 s auf die nächste SAP-Ankündigung.], [Tests mit mehreren Sendern lesen das SDP aus einer Datei.], [Wissen], [7],
   ),
   caption: [Funde. Die offenen Punkte sammelt das nächste Kapitel.],
 )
