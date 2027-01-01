@@ -1,0 +1,16 @@
+#!/bin/sh
+# Applies /etc/sysctl.conf at boot (BusyBox sysctl).
+
+case "$1" in
+    start)
+        [ -r /etc/sysctl.conf ] && sysctl -q -p /etc/sysctl.conf
+        ;;
+    stop)
+        ;;
+    *)
+        echo "Usage: $0 {start|stop}" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

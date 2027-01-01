@@ -8,8 +8,10 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=7ffc3c218f5d10b53c3e4db4e86b8ab9"
 SRC_URI = "git://github.com/polaris/polenta-aes67.git;protocol=https;branch=master"
 # Fixed revision: an update of the stack is a deliberate change here.
 # Keep it in step with the submodule aes67/ of the lab repository.
-SRCREV = "c67b8ba7c09df5cf60b511c70d39fad2b5aa8750"
-PV = "0.1.0+git"
+# This is the commit of the release v0.1.0 (Yocto needs the hash, a tag
+# name would make the fetcher ask the network at every parse).
+SRCREV = "ef308dcc55c745ca743e05010665392c49227c7d"
+PV = "0.1.0"
 
 # rtp-play outputs through ALSA.
 DEPENDS = "alsa-lib"
