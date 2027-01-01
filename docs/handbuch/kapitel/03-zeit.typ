@@ -202,7 +202,7 @@ Der AVIO hängt per USB am PC. Fehlt die USB-Versorgung kurz, startet er neu, un
     [24 s], [Er sendet wieder, mit neuer SSRC. `rtp-rx` wechselt nach 500 ms Stille der alten SSRC auf die neue und beginnt die Statistik neu.],
     [24–29 s], [Das Paketalter beträgt 7691 s, die alte Laufzeit des AVIO. Die Zeitstempel kommen schon auf der neuen Skala, die PHC steht noch auf der alten. Die Werte stimmen: Der BBB ist noch nicht synchron.],
     [etwa 29 s], [`ptp4l` stellt die PHC per Step um. Das Paketalter ist wieder 1,1 ms.],
-    [kurz danach], [`phc2sys` stellt die Systemuhr per Step um. In dieser einen Sekunde stimmt der Versatz der Programme nicht, weil sie ihn nur einmal pro Sekunde messen.],
+    [kurz danach], [`phc2sys` stellt die Systemuhr per Step um. In dieser einen Sekunde stimmt der Versatz von `rtp-rx` nicht, weil es ihn nur einmal pro Sekunde misst.],
   ),
   caption: [Neustart des AVIO, beobachtet mit `rtp-rx` (Laborbuch, Abschnitt 5).],
 )
@@ -210,8 +210,8 @@ Der AVIO hängt per USB am PC. Fehlt die USB-Versorgung kurz, startet er neu, un
 Die Programme gehen damit unterschiedlich um:
 
 - *`rtp-rx`* misst den Versatz jede Sekunde neu und wechselt auf die neue SSRC.
-- *`rtp-tx`* merkt einen Step der Systemuhr über einen `timerfd` mit `TFD_TIMER_CANCEL_ON_SET` und misst den Versatz sofort neu. Springt dabei die PTP-Zeit selbst, beginnt es am nächsten Paketrand der neuen Zeit (Kapitel zum Senden).
-- *`rtp-play`* sieht einen Sprung des Ziels und springt mit der Leseposition hinterher (Resync, Kapitel zur Wiedergabe).
+- *`rtp-tx`* merkt einen Step der Systemuhr über einen `timerfd` mit `TFD_TIMER_CANCEL_ON_SET` (`ClockStepDetector` in der Plattformschicht) und misst den Versatz sofort neu. Springt dabei die PTP-Zeit selbst, beginnt es am nächsten Paketrand der neuen Zeit (Kapitel zum Senden).
+- *`rtp-play`* misst den Versatz nach einem Step der Systemuhr ebenso sofort neu, mit demselben `ClockStepDetector`. Springt die PTP-Zeit selbst, springt es mit der Leseposition hinterher (Resync, Kapitel zur Wiedergabe).
 
 == Zeit beim Start
 
@@ -221,7 +221,7 @@ Der BBB hat keine Uhr mit Batterie. Bis `ptp4l` und `phc2sys` synchron sind, sta
 + `bootmisc.sh` liest `/etc/timestamp` und stellt die Uhr vor, nie zurück. Ein frisch eingespieltes Image enthält dort den festen Wert aus dem Build, den 2018-03-09 (`REPRODUCIBLE_TIMESTAMP_ROOTFS`).
 + `save-rtc.sh` schreibt beim Herunterfahren die aktuelle Zeit nach `/etc/timestamp`.
 
-Programme, die die PTP-Zeit brauchen, sollten deshalb erst nach der Synchronisation starten. Die Dienste starten in dieser Reihenfolge: `ptp4l` (S20), `phc2sys` (S30), wobei `phc2sys -w` auf `ptp4l` wartet. Die eigenen Programme startet heute noch niemand automatisch. Das kommt in Schritt 7.
+Programme, die die PTP-Zeit brauchen, sollten deshalb erst nach der Synchronisation starten. Die Dienste starten in dieser Reihenfolge: `ptp4l` (S20), `phc2sys` (S30), wobei `phc2sys -w` auf `ptp4l` wartet. Seit Image 0.3.0 startet `rtp-play` als Dienst mit S40. Es wartet auf die SAP-Ankündigung, nicht auf `phc2sys`. Beim ersten Kaltstart stellte `phc2sys` die Systemuhr erst 20 s nach dem Beginn der Wiedergabe um 18,6 s, weil die Uhr bis dahin auf dem Wert aus `/etc/timestamp` stand. `rtp-play` maß den Versatz damals nur einmal pro Sekunde und sprang zweimal um 18,6 s: 332 Pakete verspätet, 0,33 s Stille. Seit 0.4.0 misst es bei jedem Step sofort neu; bei zwei Steps während der Wiedergabe blieb es ohne Resync und ohne Stille (@kap-programme-play-zeit).
 
 == Genauigkeit in Zahlen
 

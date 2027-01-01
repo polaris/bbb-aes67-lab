@@ -117,13 +117,14 @@ Die Kommandozeile setzt das Bootskript: `console=ttyS0,115200 panic=5 omap_wdt.e
     [`alsa-utils`, `kernel-module-snd-usb-audio`], [Audio über USB.],
     [`polenta-aes67`], [Der Stack: `sap-list`, `rtp-rx`, `rtp-play`, `rtp-tx`, `clock-info` in `/usr/bin` (@kap-plattform-rezept).],
     [`rtp-play-service`], [Startet `rtp-play` beim Booten und hält es am Laufen (@kap-plattform-dienst).],
+    [`sysctl-conf`], [Kernel-Einstellungen aus `/etc/sysctl.conf` beim Booten, derzeit IGMP in Version 2 (@kap-plattform-sysctl).],
     [`swupdate`, `swupdate-www`, `u-boot-env`, `libubootenv-bin`, `hwrevision`, `swupdate-ab-select`, `update-confirm`], [Updates (aus `meta-bbb-swupdate`).],
     [`ssh-server-dropbear`, `tools-debug`], [Zugang und `gdbserver` (aus `local.inc`).],
   ),
   caption: [Was `bbb-image` zu `core-image-minimal` hinzufügt.],
 )
 
-Das Modul für USB-Audio muss ausdrücklich in die Liste. Die Maschine empfiehlt zwar `kernel-modules`, das wirkt aber nur über `packagegroup-base`, und die ist in `core-image-minimal` nicht enthalten. Die Version des Images steht in `/etc/bbb-version` (`BBB_VERSION` in `meta-bbb/conf/layer.conf`). 0.2.0 ist die erste mit dem Stack im Image, 0.3.0 die erste, die `rtp-play` als Dienst startet.
+Das Modul für USB-Audio muss ausdrücklich in die Liste. Die Maschine empfiehlt zwar `kernel-modules`, das wirkt aber nur über `packagegroup-base`, und die ist in `core-image-minimal` nicht enthalten. Die Version des Images steht in `/etc/bbb-version` (`BBB_VERSION` in `meta-bbb/conf/layer.conf`). 0.2.0 ist die erste mit dem Stack im Image, 0.3.0 die erste, die `rtp-play` als Dienst startet. 0.4.0 bringt Polenta 0.1.0 mit der Erkennung von Steps in `rtp-play` und stellt IGMP auf Version 2.
 
 Das System startet mit `sysvinit`. Die Skripte in `/etc/init.d` laufen im Runlevel 5 nach ihren Namen sortiert:
 
@@ -131,6 +132,7 @@ Das System startet mit `sysvinit`. Die Skripte in `/etc/init.d` laufen im Runlev
   table(
     columns: (auto, 1fr),
     table.header[Link][Dienst],
+    [`S00sysctl`], [Kernel-Einstellungen aus `/etc/sysctl.conf`, vor dem Netzwerk (@kap-plattform-sysctl).],
     [`S01networking`], [Netzwerk.],
     [`S10dropbear`], [SSH-Server.],
     [`S15eth-queues`], [Drei TX-Queues mit `mqprio` (einmalig).],
@@ -154,8 +156,8 @@ Das Rezept `meta-bbb/recipes-multimedia/polenta-aes67/polenta-aes67_git.bb` holt
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=7ffc3c21..."
 SRC_URI = "git://github.com/polaris/polenta-aes67.git;protocol=https;branch=master"
-SRCREV = "c67b8ba7c09df5cf60b511c70d39fad2b5aa8750"
-PV = "0.1.0+git"
+SRCREV = "ef308dcc55c745ca743e05010665392c49227c7d"
+PV = "0.1.0"
 DEPENDS = "alsa-lib"
 inherit cmake
 EXTRA_OECMAKE = "-DAES67_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo"
@@ -167,7 +169,7 @@ EXTRA_OECMAKE = "-DAES67_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo"
     table.header[Zeile][Warum],
     [`LIC_FILES_CHKSUM`], [Prüfsumme der Lizenzdatei. Ändert sich der Text, bricht der Build ab, und jemand muss die neue Lizenz ansehen.],
     [`SRC_URI`, `SRCREV`], [Öffentliches Repository über HTTPS, also ohne SSH-Schlüssel im Build. Der Commit ist fest, siehe die Entscheidung unten.],
-    [`PV`], [Version aus `project()` in CMake; `+git` zeigt, dass der Stand aus Git kommt. Im Paket steht daraus `0.1.0+git0+c67b8ba7c0`.],
+    [`PV`], [Version aus `project()` in CMake. `SRCREV` ist der Commit des Releases `v0.1.0`, deshalb ohne `+git`. Bis Image 0.3.0 baute das Rezept einen Stand zwischen zwei Releases, damals `0.1.0+git`; im Paket stand daraus `0.1.0+git0+c67b8ba7c0`.],
     [`DEPENDS`], [`rtp-play` braucht die Header und die Bibliothek von ALSA zum Bauen. Die Abhängigkeit zur Laufzeit (`alsa-lib`, `libstdc++`) findet Yocto selbst.],
     [`inherit cmake`], [Konfigurieren, bauen und `cmake --install` mit der Toolchain von Yocto. Die Install-Regel in `apps/CMakeLists.txt` legt die Programme nach `/usr/bin`.],
     [`EXTRA_OECMAKE`], [Derselbe Build-Typ wie das Preset `bbb`, also dieselbe Optimierung wie bei den gemessenen Programmen. Die Tests schalten sich beim Cross-Build selbst ab; die Zeile sagt es ausdrücklich.],
@@ -186,6 +188,8 @@ Yocto teilt das Ergebnis in Pakete. `polenta-aes67` enthält die fünf Programme
   wahl: [Fester `SRCREV`, gleich dem Stand des Submoduls `aes67/`. Ein neuer Stand des Stacks ist eine bewusste Änderung im Labor: erst im Submodul pushen, dann `SRCREV` und Submodul gemeinsam nachziehen.],
   beleg: [Dasselbe Labor baut morgen dasselbe Image. `AUTOREV` fragt bei jedem Parsen GitHub und baut still einen anderen Stand; `externalsrc` hinge vom Arbeitsverzeichnis ab, auch von nicht committeten Änderungen.],
 )
+
+*Releases.* Der Stack bekommt auf GitHub Releases (@kap-architektur-ci). Das Rezept baut den Commit eines Releases, wenn es einen gibt: Dann sagt die Version im Paket, welcher Stand läuft, und der Changelog des Releases, was er kann. Den Tag selbst kann `SRCREV` nicht nennen. Ein Tag ließe sich verschieben, und bitbake müsste bei jedem Parsen GitHub fragen, auf welchen Commit er zeigt. Deshalb steht der Hash im Rezept und der Tag im Kommentar.
 
 Die Programme unter `/usr/bin` findet die Shell über `PATH`. Neuere Stände aus der Entwicklung liegen weiter unter `/data` und werden mit vollem Pfad gestartet, also `/data/rtp-play`. So ist immer klar, welcher Stand läuft.
 
@@ -238,7 +242,7 @@ Die Einstellungen sind Shell-Variablen, die `rtp-play-service` in Optionen über
   beleg: [Das Skript fängt jeden Grund für ein Ende ab, auch einen Absturz, und lässt sich mit `start` und `stop` steuern wie alles andere. `respawn` in `inittab` passt nicht zu den übrigen Init-Skripten und pausiert nach zu schnellen Neustarts 5 min. Voreinstellungen im Image kommen mit jedem Update mit; `/data` überlebt das Update.],
 )
 
-Getestet auf dem Board (0.3.0):
+Getestet auf dem Board (0.3.0, die letzten drei Zeilen mit 0.4.0):
 
 #figure(
   table(
@@ -249,9 +253,28 @@ Getestet auf dem Board (0.3.0):
     [Kein Gerät (`hw:NONE`)], [alle 5 s ein Versuch, Meldung im Syslog],
     [`stop` beim Abspielen, beim Warten auf SAP, in der Wartezeit], [0,2 bis 0,3 s, Zusammenfassung im Syslog, keine Reste],
     [`RTP_PLAY_ENABLED=no`], [startet nicht],
+    [Start beim Booten (0.4.0)], [spielt ohne Anmeldung; 10 Pakete verloren und 1 Underrun in den ersten Sekunden, danach keine],
+    [`restart` beim Abspielen (0.4.0)], [kein Abriss mehr, beim längsten Lauf 45 s ohne Verlust (@kap-netz-igmp)],
+    [Systemuhr um 30 s vorgestellt, `phc2sys` stellt zurück (0.4.0)], [2 Steps erkannt, 0 Resyncs, 0 Stille, 0 Verluste],
   ),
   caption: [Tests des Dienstes.],
 )
+
+== Kernel-Einstellungen beim Start <kap-plattform-sysctl>
+
+Einige Einstellungen des Kernels gehören zum System, etwa die Version von IGMP (@kap-netz-igmp). Das Rezept `meta-bbb/recipes-connectivity/sysctl-conf` bringt dafür zwei Dateien ins Image:
+
+#figure(
+  table(
+    columns: (auto, 1fr),
+    table.header[Datei][Aufgabe],
+    [`/etc/sysctl.conf`], [Die Einstellungen, derzeit nur `net.ipv4.conf.all.force_igmp_version = 2`.],
+    [`/etc/init.d/sysctl`], [Liest die Datei beim Booten mit `sysctl -p` ein. Startet als S00 vor dem Netzwerk, damit kein Programm einer Gruppe mit Version 3 beitritt.],
+  ),
+  caption: [Die Dateien von `sysctl-conf`.],
+)
+
+`all` wirkt auf alle Schnittstellen, auch auf später angelegte. In `/proc/net/igmp` steht danach für `eth0` die Version `V2`. BusyBox bringt `sysctl` mit. Das Paket `procps` würde eine eigene `/etc/sysctl.conf` und ein eigenes Init-Skript mitbringen. Es ist nicht im Image, und `RCONFLICTS` im Rezept meldet es, falls es einmal dazukommt.
 
 == Partitionen, Start und Updates
 

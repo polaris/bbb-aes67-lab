@@ -21,7 +21,7 @@ Der eigene Code liegt im Repository `polenta-aes67`, im Labor als Submodul unter
       kasten(fill: hell(farbe.rtp))[`clock-info`],
       grid.cell(colspan: 5, align(left, text(weight: "bold")[Plattform Linux (`platform/linux/`): dünn, nur Betriebssystem])),
       kasten(fill: hell(farbe.sap))[`udp` \ #klein[Multicast, Zeitstempel]],
-      kasten(fill: hell(farbe.sap))[`phc`, `clock` \ #klein[Uhren]],
+      kasten(fill: hell(farbe.sap))[`phc`, `clock` \ #klein[Uhren, Steps]],
       kasten(fill: hell(farbe.sap))[`pmc` \ #klein[Abfrage von `ptp4l`]],
       kasten(fill: hell(farbe.sap))[`stream_source` \ #klein[SDP aus SAP oder Datei]],
       kasten(fill: hell(farbe.sap))[`alsa` \ #klein[Ausgabe, eigene Bibliothek]],
@@ -53,7 +53,7 @@ Der eigene Code liegt im Repository `polenta-aes67`, im Labor als Submodul unter
     [Keine Ausnahmen, kein RTTI.], [`-fno-exceptions -fno-rtti` für `aes67-core` in `core/CMakeLists.txt`. Ein `throw` oder `dynamic_cast` bricht den Build ab.],
     [Keine Speicheranforderung im Paketpfad.], [Die Module des Paketpfads (`rtp`, `rtp_stats`, `ssrc_filter`, `rtp_time`, `pcm`, `l24`, `playout`, `resampler`) nutzen nur feste Puffer. `sine` legt seine Tabelle einmal im Konstruktor an, danach nicht mehr. SDP, SAP und `ptp_mgmt` nutzen `std::string` und `std::vector` beim Parsen, das läuft selten und nicht pro Paket.],
     [Puffer und Zeitstempel hinein, Ergebnisse heraus.], [Schnittstellen nehmen `const uint8_t*` und Länge oder fertige Zeiten. Die Plattform liefert beides.],
-    [Warnungen ernst nehmen.], [`-Wall -Wextra -Wpedantic` für alles. Die Builds laufen ohne Warnung.],
+    [Warnungen ernst nehmen.], [`-Wall -Wextra -Wpedantic` für alles. In der CI bricht jede Warnung den Build ab, mit GCC, Clang und dem Cross-Compiler für ARM.],
   ),
   caption: [Regeln für den Kern (`PLAN-aes67.md`, Spielregeln).],
 )
@@ -178,9 +178,37 @@ Die Tests laufen nur auf dem PC (`ctest --preset native`), neun Programme mit zu
 
 *Fehler durch Tests gefunden.* Zwei Beispiele: Der Abspielpuffer verlor beim Überlauf des Zeitstempels den Anschluss, solange seine Kapazität keine Zweierpotenz war. Und der Test des Resamplers zeigte, dass er bei 10 kHz weit ungenauer ist als erwartet; das ist eine Grenze des Verfahrens, kein Fehler im Code. Beide Male war der Test zuerst da.
 
-*Speicherfehler.* Bis Schritt 5 liefen die Tests zusätzlich mit AddressSanitizer und UndefinedBehaviorSanitizer, ohne Befund. Die vier neueren Testprogramme (Puffer, Resampler, `pcm`, `ssrc_filter`) liefen so noch nicht.
+*Speicherfehler.* Alle neun Testprogramme laufen bei jedem Push auch mit AddressSanitizer und UndefinedBehaviorSanitizer, bisher ohne Befund (@kap-architektur-ci).
 
 Was die Tests nicht abdecken: die Plattformschicht und die Programme. Die prüfen die Läufe auf dem Board, mit dem AVIO als Gegenstelle.
+
+== CI und Releases <kap-architektur-ci>
+
+Seit dem eigenen Repository baut GitHub Actions den Stack bei jedem Push auf `master` und bei jedem Pull Request (`.github/workflows/ci.yml`):
+
+#figure(
+  table(
+    columns: (auto, 1fr),
+    table.header[Job][Was er prüft],
+    [`gcc`], [Preset `native` aus der README, Build und Tests, Warnungen als Fehler (`CMAKE_COMPILE_WARNING_AS_ERROR`).],
+    [`clang`], [Dasselbe mit Clang. Zwei Compiler finden mehr als einer.],
+    [`gcc-sanitizers`], [Tests mit ASan und UBSan. Die Tests treiben den Kern mit aufgezeichnetem Verkehr, dabei fallen Speicherfehler und undefiniertes Verhalten auf.],
+    [`armhf (QEMU)`], [Cross-Build für 32-Bit-ARM in einem Container mit Debian trixie, die Tests laufen unter `qemu-arm` (`CMAKE_CROSSCOMPILING_EMULATOR`). Der BBB ist 32-Bit; Fehler mit 32 Bit breitem `long` oder `size_t` zeigen sich so vor dem Yocto-Build.],
+  ),
+  caption: [Die Jobs der CI. Ein Lauf dauert unter einer Minute.],
+)
+
+Ein Release entsteht aus einem Tag `vX.Y.Z` (`.github/workflows/release.yml`). Der Workflow lässt zuerst die CI laufen, prüft, dass der Tag zur Version in `project()` passt, und veröffentlicht den Abschnitt für diese Version aus `CHANGELOG.md` als Release-Notizen. Die Quell-Archive hängt GitHub selbst an. Das erste Release ist Polenta 0.1.0 vom 01.01.2027.
+
+Zwei Stolpersteine beim Einrichten: Der Token von `gh` braucht das Recht `workflow`, sonst lehnt GitHub jeden Push ab, der eine Datei unter `.github/workflows/` ändert. Und `actions/checkout@v4` läuft noch auf Node.js 20, das GitHub abkündigt; die Warnung verschwindet mit `@v5`.
+
+#entscheidung(
+  [CI mit vier Jobs, Releases aus Tags, nur Quellen],
+  lage: [Der Stack ist öffentlich. Andere sollen sehen, dass er baut, und einen Stand nennen können.],
+  optionen: [Keine CI, nur die Tests von Hand; CI nur für den PC; zusätzlich ARM. Releases mit Binärdateien oder nur mit Quellen.],
+  wahl: [GCC, Clang, Sanitizer und armhf unter QEMU. Releases aus Tags mit Notizen aus dem Changelog, ohne Binärdateien.],
+  beleg: [Die Jobs kosten zusammen unter einer Minute und decken ab, was von Hand am leichtesten untergeht: den zweiten Compiler, die Sanitizer, die 32-Bit-Plattform. Binärdateien aus Debian passen nicht sicher zur glibc im Yocto-Image, und das Rezept baut ohnehin aus den Quellen.],
+)
 
 #fragen(
   [Warum öffnet der Kern keine Sockets und liest keine Uhren?],
@@ -188,4 +216,5 @@ Was die Tests nicht abdecken: die Plattformschicht und die Programme. Die prüfe
   [Was bedeutet es, dass `RtpPacket::payload` in den Puffer des Aufrufers zeigt, und was muss man dabei beachten?],
   [Welche Module fordern Speicher an, und warum ist das bei ihnen vertretbar?],
   [Warum taugen Mitschnitte aus Wireshark als Testdaten besser als selbst gebaute Pakete?],
+  [Welche Fehler findet der Job für armhf, die ein Build auf dem PC übersieht?],
 )

@@ -33,11 +33,11 @@ Measured on the board:
 
 The stack covers the part of AES67 that Dante uses in AES67 mode, not the whole standard:
 
-- L24 at 48 kHz only. The sender uses 1 ms packets; receiving other packet times is untested.
+- Playback at 48 kHz, L16 or L24, with packet times of 1 ms or 4 ms. The sender and rtp-rx also handle 96 kHz and packet times down to 250 µs. Only L24 at 48 kHz and 1 ms is tested with the AVIO, the rest with the stack's own sender.
 - Multicast only, no unicast and no SIP. Discovery through SAP only. No RTCP.
 - Playback is 2 channels at 16 bit, because of the adapter used here.
 - Tested only against a Dante AVIO USB and its own sender.
-- The image contains the stack (recipe `polenta-aes67`) and starts `rtp-play` at boot (`rtp-play-service`, settings in `/etc/default/rtp-play`, own values in `/data/rtp-play.conf`). `rtp-tx` is still started by hand.
+- The image contains the programs and starts `rtp-play` at boot as a service, with its settings in `/etc/default/rtp-play` and your own values in `/data/rtp-play.conf`. The other programs, including `rtp-tx`, are started by hand.
 
 The image is meant for development. If you follow the guide, root has no password and updates are not signed. Do not use it on an untrusted network.
 
@@ -64,7 +64,7 @@ Hardware used here: a BeagleBone Black, a Dante AVIO USB, a Cisco SG250-08 switc
 
 2. **SDK.** `bitbake bbb-image -c populate_sdk` builds an installer in `tmp/deploy/sdk/`. Run it, then load the environment it installs.
 
-3. **Stack.** `/data` survives updates, so the programs go there:
+3. **Stack.** `bbb-image` already contains the programs in `/usr/bin`, built from a fixed commit. To try a newer version, build it with the SDK and copy it to `/data`, which survives updates:
 
    ```bash
    . ~/sdk/bbb-6.0.4/environment-setup-cortexa8hf-neon-poky-linux-gnueabi
@@ -74,14 +74,16 @@ Hardware used here: a BeagleBone Black, a Dante AVIO USB, a Cisco SG250-08 switc
    scp build/bbb/apps/{sap-list,rtp-rx,rtp-tx,rtp-play} root@<board-ip>:/data/
    ```
 
-Then, on the board:
+Then, on the board. Without a path the programs come from the image, with `/data/` your own copies run:
 
 ```bash
-/data/sap-list                          # list announced streams
-/data/rtp-rx -d 10 -o /tmp/rtp-rx.wav   # record 10 s and print statistics
-/data/rtp-play -l 10 -r 70              # play with 10 ms latency, real-time priority 70
-/data/rtp-tx -r 60                      # send 440 Hz left, 880 Hz right
+sap-list                                # list announced streams (Ctrl-C ends)
+rtp-rx -d 10 -o /tmp/rtp-rx.wav         # record 10 s and print statistics
+/etc/init.d/rtp-play status             # rtp-play runs as a service: state and last status line
+/data/rtp-tx -r 60                      # your own build: send 440 Hz left, 880 Hz right
 ```
+
+`rtp-play` already runs as a service and holds the audio adapter. To play with your own build, put `RTP_PLAY_BIN=/data/rtp-play` into `/data/rtp-play.conf` and run `/etc/init.d/rtp-play restart`.
 
 `-h` lists the options of each program.
 
@@ -90,7 +92,7 @@ Then, on the board:
 | Path | Content |
 | --- | --- |
 | [aes67/](https://github.com/polaris/polenta-aes67) | Submodule [polenta-aes67](https://github.com/polaris/polenta-aes67): the stack, with its conformance list in `docs/` |
-| `aes67/core/` | Portable core: SAP, SDP, RTP, L24, time calculation, playout buffer, resampler. No operating system headers, no memory allocation in the packet path. |
+| `aes67/core/` | Portable core: SAP, SDP, RTP, L16/L24, time calculation, playout buffer, resampler. No operating system headers, no memory allocation in the packet path. |
 | `aes67/platform/linux/` | Sockets, clocks and ALSA |
 | `aes67/apps/` | The programs: `sap-list`, `rtp-rx`, `rtp-tx`, `rtp-play`, `clock-info` |
 | `aes67/tests/` | Tests for the core, with captured packets |
@@ -109,8 +111,8 @@ The documentation is in German.
 
 ## Next steps
 
-1. A service for `rtp-tx`. The stack has its own repository and recipe, and `rtp-play` already starts at boot.
-2. Check the gaps against the AES67 standard and fill the mandatory ones.
+1. A service for `rtp-tx`, with its own configuration like `rtp-play`, which already starts at boot.
+2. Fill the mandatory gap against the AES67 standard: unicast with SIP.
 3. Port the core to Zephyr on an STM32 with Ethernet and PTP timestamps.
 
 ## License

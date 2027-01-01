@@ -120,12 +120,32 @@ Was helfen würde:
 - *Ein Switch mit Transparent Clock* nach IEEE 1588 misst die Verweilzeit jeder PTP-Nachricht und trägt sie in die Nachricht ein. Der SG250 kann das nicht.
 - *Die Leitung zum Empfänger nicht volllaufen lassen.* Im Labor heißt das: kein `scp`, während gemessen wird.
 
-== IGMP im Betrieb
+== IGMP im Betrieb <kap-netz-igmp>
 
 Mit IGMP Snooping kommt ein Strom nur an, solange ein Programm auf dem BBB seiner Gruppe beigetreten ist. Ein Strom belegt etwa 2,9 Mbit/s, also weniger als 3 % der Leitung zum BBB. Zwei Eigenheiten des Labors:
 
-- *Leave und Join kurz hintereinander* bringen den SG250 aus dem Tritt. Schloss `rtp-rx` den SAP-Socket und trat sofort der RTP-Gruppe bei, kamen genau 2711 Pakete an (2,7 s), danach keines mehr. Beendet man `rtp-play` und startet es gleich neu, endet der Strom nach etwa 4 s. Ohne Mitschnitt ist nicht belegt, was der Switch dabei tut. Abhilfe: `rtp-rx` hält den SAP-Socket offen, und beim Testen hält ein zweiter Empfänger die Gruppe.
+- *Leave und Join kurz hintereinander* brachten den Empfang aus dem Tritt. Schloss `rtp-rx` den SAP-Socket und trat sofort der RTP-Gruppe bei, kamen genau 2711 Pakete an (2,7 s), danach keines mehr. Startete `rtp-play` direkt nach `rtp-rx` oder nach einem `restart` des Dienstes, endete der Strom nach 2 bis 4 s. Das geschah nur mit IGMP in Version 3, die Linux von sich aus sendet. Mit `force_igmp_version = 2` lief der Strom in allen Versuchen weiter (Tabelle unten). Ob Kernel oder Switch bei Version 3 falsch liegt, zeigt erst ein Mitschnitt; auf dem Board gibt es kein `tcpdump`. `rtp-rx` hält den SAP-Socket weiter offen, das schadet nicht.
 - *Der Kernel sendet ein Leave erst,* wenn der letzte Socket des Rechners die Gruppe verlässt. Ein zweiter Empfänger auf dem Board verhindert das Leave also.
+
+#figure(
+  table(
+    columns: (auto, 1fr, 1fr, 1fr),
+    table.header[IGMP][Lauf 1][Lauf 2][Lauf 3],
+    [v3], [3035 / 4253, abgerissen], [3021 / 4560, abgerissen], [--],
+    [v2], [3014 / 10 014], [3031 / 9031], [3022 / 10 022],
+  ),
+  caption: [Neustart von `rtp-play` nach etwa 1 s Pause: Pakete 4 s und 10 s danach. Zwischen 4 und 10 s hätten es 6000 sein müssen; mit v3 kamen nur 1200 bis 1500 an (Laborbuch, Abschnitt 8).],
+)
+
+Seit Image 0.4.0 setzt das Rezept `sysctl-conf` die Version beim Booten fest auf 2 (@kap-plattform-sysctl). Mit 0.4.0 spielte `rtp-play` nach jedem `restart` ohne Abriss weiter, beim längsten Lauf 45 s ohne Verlust.
+
+#entscheidung(
+  [IGMP fest auf Version 2],
+  lage: [Mit IGMPv3, der Voreinstellung von Linux, riss der Strom nach einem schnellen Austritt und Wiedereintritt ab, also bei jedem Neustart des Dienstes.],
+  optionen: [Version 3 lassen und Neustarts verzögern; den Switch umstellen; Version 2 im Kernel erzwingen.],
+  wahl: [`net.ipv4.conf.all.force_igmp_version = 2` in `/etc/sysctl.conf`, eingelesen vor dem Netzwerk.],
+  beleg: [AES67 verlangt IGMPv2, die Einstellung entspricht also der Norm. Mit v2 riss der Strom in keinem Versuch ab. Eine Pause im Dienst hätte nur einen Teil der Fälle abgefangen, und der Switch ist nicht Teil des Systems, das andere nachbauen.],
+)
 
 == Senden vom BBB: eigene TX-Queues <kap-netz-queues>
 

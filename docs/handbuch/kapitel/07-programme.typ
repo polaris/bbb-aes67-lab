@@ -94,7 +94,7 @@ Die Schleife (@abb-tx-schleife) läuft einmal pro Paket, bei 1 ms also 1000-mal 
 
 + *Soll berechnen und prüfen.* Liegt der Sollzeitpunkt mehr als 10 ms in der Zukunft oder mehr als 200 ms in der Vergangenheit, ist die PTP-Zeit gesprungen. Dann misst `rtp-tx` den Versatz neu und beginnt am nächsten Paketrand der aktuellen Zeit (Resync).
 + *Schlafen.* Der Sollzeitpunkt auf der Systemuhr wird in einen Zeitpunkt auf `CLOCK_MONOTONIC` umgerechnet, und `clock_nanosleep()` schläft bis dahin. MONOTONIC wird dazu zwischen zwei Lesungen der Systemuhr gelesen. Liegen diese mehr als 5 µs auseinander, hat ein Interrupt dazwischen gelegen, und `rtp-tx` liest neu.
-+ *Step prüfen.* Ein `timerfd` mit `TFD_TIMER_CANCEL_ON_SET`, ein Jahr in die Zukunft gestellt, meldet jeden Step der Systemuhr. Dann misst `rtp-tx` den Versatz neu. Ändert sich die PTP-Zeit dabei um weniger als 100 ms, läuft der Strom ohne Sprung weiter, sonst folgt ein Resync.
++ *Step prüfen.* Ein `timerfd` mit `TFD_TIMER_CANCEL_ON_SET`, ein Jahr in die Zukunft gestellt, meldet jeden Step der Systemuhr (`ClockStepDetector` aus `platform/linux/clock.hpp`, auch von `rtp-play` genutzt). Dann misst `rtp-tx` den Versatz neu. Ändert sich die PTP-Zeit dabei um weniger als 100 ms, läuft der Strom ohne Sprung weiter, sonst folgt ein Resync.
 + *Senden.* Samples aus der Tabelle holen (`SineSource::fill()`), in L16 oder L24 wandeln (`encode_samples()`), Kopf davor, `send()`. Der Socket hat DSCP 34, TTL 32 und `SO_PRIORITY` 5 für die eigene TX-Queue.
 + *Sendezeitstempel holen.* Der Kernel meldet über die Fehler-Queue des Sockets (`SO_TIMESTAMPING` mit `OPT_ID`), wann der Treiber jedes Paket an die Hardware gegeben hat. Ein Ring merkt sich die Sollzeit der letzten 256 Pakete, so passt jeder Zeitstempel zu seinem Paket.
 + *Nebenbei.* Jede Sekunde misst `rtp-tx` den Versatz und gibt eine Zeile aus. Alle 30 s kündigt es per SAP an und fragt `ptp4l` nach dem Grandmaster. Wechselt der, steigt die Version im SDP, und es geht sofort eine neue Ankündigung hinaus. Beim Beenden schickt es eine SAP-Löschung.
@@ -225,6 +225,22 @@ Eine Schleife mit `poll()` wartet auf zwei Dinge: Pakete am Socket und Platz im 
 + Der Resampler bekommt genau so viele Frames aus dem Puffer, wie er für 48 Ausgangsframes braucht, meist 48, manchmal 47 oder 49.
 + Die Ausgabe wird mit Dither auf 16 Bit gekürzt und an ALSA geschrieben.
 
+=== PTP-Zeit und Steps der Systemuhr <kap-programme-play-zeit>
+
+`rtp-play` braucht die PTP-Zeit in jeder Periode. Es rechnet sie als Systemuhr minus Versatz zur PHC, denn die PHC zu lesen kostet unter RT etwa 20 µs (@kap-zeit). Den Versatz misst es jede Sekunde neu. Stellt `phc2sys` die Systemuhr per Step um, stimmt der alte Versatz bis zur nächsten Messung nicht mehr, und das Ziel springt um die Größe des Steps.
+
+Beim ersten Kaltstart mit dem Dienst war das zu hören. `phc2sys` stellte die Systemuhr 20 s nach dem Beginn der Wiedergabe um 18,6 s. Das Ziel sprang um −18 646 ms, `rtp-play` machte einen Resync, und bei der nächsten Messung des Versatzes sprang es um +18 646 ms zurück: zwei Resyncs, 332 verspätete Pakete, 0,33 s Stille.
+
+Seit Polenta 0.1.0 liest `rtp-play` in seiner Schleife einen `ClockStepDetector`. Das ist derselbe `timerfd` mit `TFD_TIMER_CANCEL_ON_SET`, den `rtp-tx` schon hatte, jetzt in der Plattformschicht. Sein Dateideskriptor steht nicht im `poll()`, `rtp-play` liest ihn nach jedem Aufwachen ohne Blockieren. Meldet er einen Step, misst `rtp-play` den Versatz sofort neu und meldet `system clock was set, PTP offset measured again`. Die Zusammenfassung am Ende zählt die Steps (`clock steps`).
+
+#entscheidung(
+  [Versatz bei jedem Step sofort neu messen],
+  lage: [`rtp-play` rechnete nach einem Step der Systemuhr bis zu einer Sekunde mit dem alten Versatz und machte zwei Resyncs.],
+  optionen: [Den Versatz öfter messen, etwa jede Periode; die PHC direkt lesen; Steps über einen `timerfd` erkennen; `rtp-play` erst nach `phc2sys` starten.],
+  wahl: [Den `ClockStepDetector` aus `rtp-tx` in die Plattformschicht ziehen und in beiden Programmen nutzen.],
+  beleg: [Der Kernel meldet jeden Step, auch einen mit `date -s`. Die Messung kostet nur dann etwas, wenn wirklich ein Step kam. Die PHC in jeder Periode zu lesen kostet 20 µs pro Millisekunde. Ein späterer Start hilft nicht beim Neustart des AVIO, der ebenfalls Steps auslöst. Mit `date -s` und `phc2sys` getestet: alle Steps erkannt, 0 Resyncs.],
+)
+
 === Dither beim Kürzen auf 16 Bit <kap-programme-dither>
 
 Der UCA202 nimmt nur 16 Bit an. Schneidet man die unteren 8 Bit einfach ab, hängt der Fehler vom Signal ab. Bei leisen Tönen wird er zu einer Verzerrung mit Obertönen statt zu einem gleichmäßigen Rauschen. Dither addiert vor dem Runden ein kleines Zufallssignal, dann ist der Fehler vom Signal unabhängig und klingt wie leises Rauschen.
@@ -350,7 +366,7 @@ rtp-play [-i eth0] [-n name | -f file.sdp] [-D hw:CODEC] [-l ms] [-c first]
 
 Standard: Latenz 10 ms, Perioden von 48 Frames, 4 Perioden im ALSA-Puffer, Resync ab 10 ms, Zeitkonstante des Reglers 10 s (`-T 0` schaltet ihn ab). Auf dem Board läuft `rtp-play` mit `-r 70`, seit Image 0.3.0 als Dienst, der es beim Booten startet und nach einem Ende neu startet (@kap-plattform-dienst). `-c` wählt den ersten von zwei Kanälen, bei einem Strom mit 8 Kanälen etwa `-c 6` für die Kanäle 7 und 8.
 
-*Latenz und Paketzeit.* Ein Paket ist bei der Ankunft schon so alt wie seine Paketzeit, dazu kommen etwa 7 ms in ALSA und USB. Die Latenz muss deshalb größer sein als Paketzeit + 7 ms, mit etwas Reserve. Bei 1 ms reichen die 10 ms der Voreinstellung. Bei 4 ms waren 12 ms zu wenig (1486 von 5003 Paketen teilweise verspätet), 20 ms gingen fehlerfrei. Eine Warnung beim Start fehlt noch.
+*Latenz und Paketzeit.* Ein Paket ist bei der Ankunft schon so alt wie seine Paketzeit, dazu kommen etwa 7 ms in ALSA und USB. Die Latenz muss deshalb größer sein als Paketzeit + 7 ms, mit etwas Reserve. Bei 1 ms reichen die 10 ms der Voreinstellung. Bei 4 ms waren 12 ms zu wenig (1486 von 5003 Paketen teilweise verspätet), 20 ms gingen fehlerfrei. Seit Polenta 0.1.0 warnt `rtp-play` einmal, wenn die Latenz unter Paketzeit + gemessener Verzögerung der Ausgabe + 1 ms liegt. Es rechnet mit der gemessenen Verzögerung, nicht mit festen 7 ms; ein anderer Adapter kann mehr oder weniger puffern. Die Warnung kommt, sobald die Ausgabe läuft, oder wenn sie nach 2000 Perioden immer noch anläuft. Bei 1 ms Paketzeit warnte es bei 8 und 8,5 ms, bei 10 ms nicht.
 
 #figure(
   table(
@@ -368,6 +384,8 @@ Standard: Latenz 10 ms, Perioden von 48 Frames, 4 Perioden im ALSA-Puffer, Resyn
     [Neustart des Senders (neue SSRC)], [Wechsel nach 1,06 s Stille, 0 verspätet, 0 Underruns, kein Resync],
     [Zweiter Sender auf derselben Adresse], [alle 5999 fremden Pakete abgewiesen],
     [Als Dienst nach dem Booten, 149 s], [19 Pakete verloren in den ersten Sekunden, danach keines; 0 Underruns],
+    [Kaltstart, Step der Systemuhr um 18,6 s (0.3.0)], [2 Resyncs, 332 verspätet, 0,33 s Stille],
+    [Steps mit `date -s` und `phc2sys` (seit Polenta 0.1.0)], [alle erkannt, 0 Resyncs, 0 Stille],
   ),
   caption: [Messwerte von `rtp-play`.],
 )

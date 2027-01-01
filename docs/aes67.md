@@ -1439,3 +1439,35 @@ Tests auf dem Board, zuerst mit den Dateien von Hand installiert, dann mit Image
 
 Das Update auf 0.3.0 ging in 8 s hoch und startete sauber neu; die serielle Konsole sendete dabei normal. Noch offen ist der Kaltstart (Strom aus und ein).
 
+
+### Kaltstart, Steps der Systemuhr und IGMPv2 (Image 0.4.0)
+
+**Kaltstart mit 0.3.0.** Strom aus und ein: PHY und Netz da, `rtp-play` startete ohne Anmeldung. Aber `phc2sys` stellte die Systemuhr 20 s nach dem Beginn der Wiedergabe um 18,6 s (bis dahin stand sie auf `/etc/timestamp`). `rtp-play` misst den Versatz REALTIME−PHC nur einmal pro Sekunde und sprang deshalb zweimal: Resync −18 646 ms, dann +18 646 ms. Zusammen 332 verspätete Pakete, 16 046 stille Frames (0,33 s).
+
+**Korrektur (Polenta 0.1.0).** Der `StepDetector` aus `rtp-tx` ist als `ClockStepDetector` in `platform/linux/clock.hpp` gezogen (timerfd auf `CLOCK_REALTIME`, ein Jahr in der Zukunft, `TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET`, nicht blockierend). `rtp-play` liest ihn nach jedem `poll()` und misst bei einem Step sofort neu. Die Zusammenfassung zählt `clock steps`.
+
+- `date -s` +5 s und −3 s während der Wiedergabe, `phc2sys` stellt jeweils zurück: 4 Steps erkannt, 0 Resyncs, 0 verspätet.
+- `rtp-tx` mit dem gemeinsamen Detektor: verhält sich bei einem Step wie vorher, 0 Resyncs.
+
+**Warnung bei kleiner Latenz.** `rtp-play` warnt einmal, wenn die Latenz unter Paketzeit + gemessener Verzögerung der Ausgabe + 1 ms liegt; geprüft wird beim Start der Ausgabe und, falls sie nie startet, nach 2000 Perioden Anlauf. Bei 1 ms Paketzeit: Warnung bei 8 und 8,5 ms, keine bei 10 ms.
+
+**IGMPv3 gegen IGMPv2.** Der Abriss nach `rtp-rx` (oben) kam auch bei `restart` des Dienstes. Versuch: `rtp-play` mit SDP-Datei, Neustart nach etwa 1 s, Pakete 4 s und 10 s danach.
+
+| IGMP | Lauf 1 | Lauf 2 | Lauf 3 |
+| --- | --- | --- | --- |
+| v3 (Voreinstellung) | 3035 / 4253, abgerissen | 3021 / 4560, abgerissen | – |
+| v2 über `eth0` | 3016 / 10 016 | 3021 / 10 021 | – |
+| v2 über `all` | 3014 / 10 014 | 3031 / 9031 | 3022 / 10 022 |
+
+Mit v2 kein Abriss. Ob Kernel oder SG250 bei v3 falsch liegt, bleibt ohne Mitschnitt offen (kein `tcpdump` auf dem Board). AES67 verlangt ohnehin IGMPv2. Neues Rezept `meta-bbb/recipes-connectivity/sysctl-conf`: `/etc/sysctl.conf` mit `net.ipv4.conf.all.force_igmp_version = 2`, eingelesen von `/etc/init.d/sysctl` als S00 vor dem Netzwerk. `procps` ist nicht im Image (es brächte eine eigene `/etc/sysctl.conf`), `RCONFLICTS` meldet es.
+
+**CI und Release.** polenta-aes67 hat eine CI auf GitHub Actions: GCC, Clang, GCC mit ASan/UBSan und ein Cross-Build für armhf in Debian trixie mit Tests unter `qemu-arm`, Warnungen als Fehler. Lokal an einem frischen Klon geprüft, auf GitHub alle vier Jobs grün, unter einer Minute. Ein Tag `vX.Y.Z` startet den Release-Workflow: CI, Prüfung gegen die Version in `CMakeLists.txt`, Notizen aus `CHANGELOG.md`. Erstes Release: Polenta 0.1.0 (`ef308dc`). Stolperstein: Der Token von `gh` brauchte das Recht `workflow`, sonst lehnt GitHub Pushes unter `.github/workflows/` ab.
+
+**Image 0.4.0.** Rezept `polenta-aes67` mit `SRCREV` des Releases und `PV = "0.1.0"`, dazu `sysctl-conf`. Update in 15 s hochgeladen, startet auf Seite A. Auf dem Board:
+
+- `/etc/rc5.d/S00sysctl` vor `S01networking`; `force_igmp_version` = 2, `/proc/net/igmp` zeigt für `eth0` `V2`.
+- Start beim Booten: spielt, 10 Pakete verloren und 1 Underrun in den ersten Sekunden, danach keine. Der Step von `phc2sys` lag diesmal vor dem Fund der SAP-Ankündigung, fiel also nicht in die Wiedergabe.
+- `restart` mehrfach: kein Abriss mehr; die Wartezeit bis zur nächsten SAP-Ankündigung (bis 30 s) bestimmt, wann die Wiedergabe beginnt. Längster Lauf 45 s, 0 verloren.
+- Systemuhr um 30 s vorgestellt, `phc2sys` stellt zurück: 2 Steps erkannt, 0 Resyncs, 0 Stille, 0 verloren.
+
+Noch offen: der Kaltstart mit 0.4.0, bei dem der Step in die Wiedergabe fällt.

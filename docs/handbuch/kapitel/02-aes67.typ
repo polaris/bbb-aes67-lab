@@ -242,7 +242,7 @@ SAP (RFC 2974) verteilt SDPs als Multicast an `239.255.255.255:9875`. Dante kün
 
 Multicast-Adressen liegen zwischen `224.0.0.0` und `239.255.255.255`. AES67-Ströme nutzen den Bereich `239.0.0.0/8` für lokale Netze. Ein Empfänger meldet mit IGMP, dass er eine Gruppe hören will (Membership Report). Ein Switch mit *IGMP Snooping* liest diese Meldungen mit und schickt die Gruppe nur an Ports, hinter denen jemand zuhört. Ohne Snooping flutet er Multicast an alle Ports.
 
-Ein *Querier* fragt regelmäßig nach, welche Gruppen noch gebraucht werden. Im Labor ist das der Router (`.1`). Verlässt ein Empfänger eine Gruppe (Leave), fragt der Querier gezielt nach, ob noch jemand zuhört, und der Switch hört sonst auf weiterzuleiten. Am SG250 zeigte sich dabei ein Stolperstein: Folgen ein Leave und ein neuer Join sehr schnell aufeinander, leitet er die Gruppe nach einigen Sekunden nicht mehr weiter. Deshalb hält `rtp-rx` den SAP-Socket offen, und beim Testen hält ein zweiter Empfänger die Gruppe.
+Ein *Querier* fragt regelmäßig nach, welche Gruppen noch gebraucht werden. Im Labor ist das der Router (`.1`). Verlässt ein Empfänger eine Gruppe (Leave), fragt der Querier gezielt nach, ob noch jemand zuhört, und der Switch hört sonst auf weiterzuleiten. Am SG250 zeigte sich dabei ein Stolperstein: Folgen ein Leave und ein neuer Join sehr schnell aufeinander, leitet er die Gruppe nach einigen Sekunden nicht mehr weiter. Das geschieht nur mit IGMP in Version 3, die Linux von sich aus nimmt. AES67 verlangt Version 2, und seit Image 0.4.0 stellt der BBB sie fest ein (@kap-netz-igmp).
 
 Unter Linux tritt ein Socket mit `IP_ADD_MEMBERSHIP` einer Gruppe bei. Der Kernel sendet den Report. Das Leave geht erst hinaus, wenn der letzte Socket des Rechners die Gruppe verlässt.
 

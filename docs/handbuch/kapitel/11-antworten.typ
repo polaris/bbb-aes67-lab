@@ -74,7 +74,7 @@ Einen Verlust erkennt er an der Sequenznummer. Sie steigt mit jedem Paket um ein
 #fa(6)[Warum hört ein Switch mit IGMP Snooping auf, eine Gruppe weiterzuleiten, und wie hängt das mit dem Stolperstein beim SG250 zusammen?][
 Ein Switch mit IGMP Snooping schickt eine Gruppe nur an Ports, hinter denen jemand zuhört. Er hört auf, wenn sich dort niemand mehr meldet. Nach einem Leave fragt der Querier gezielt nach, ob noch jemand die Gruppe hören will; bleibt die Antwort aus, nimmt der Switch den Port aus der Gruppe. Ebenso, wenn auf die regelmäßigen Anfragen des Queriers niemand mehr antwortet.
 
-Der SG250 hörte aber auch auf, obwohl gerade ein Empfänger beigetreten war. Das geschah, wenn ein Leave und ein Join innerhalb einer Millisekunde kamen: `rtp-rx` verließ die SAP-Gruppe und trat sofort der RTP-Gruppe bei. Der Strom kam dann 2,7 s lang und blieb danach aus. Vermutlich verarbeitet der Switch die beiden Meldungen nicht richtig; ohne Mitschnitt ist das nicht belegt. Abhilfe: `rtp-rx` hält den SAP-Socket offen, und beim Testen hält ein zweiter Empfänger die Gruppe (@kap-netz).
+Der SG250 hörte aber auch auf, obwohl gerade ein Empfänger beigetreten war. Das geschah, wenn ein Leave und ein Join innerhalb einer Millisekunde kamen: `rtp-rx` verließ die SAP-Gruppe und trat sofort der RTP-Gruppe bei. Der Strom kam dann 2,7 s lang und blieb danach aus. Das geschah nur mit IGMP in Version 3, die Linux von sich aus nimmt; mit Version 2 lief der Strom in jedem Versuch weiter. Ob der Kernel oder der Switch bei Version 3 falsch liegt, ist ohne Mitschnitt nicht belegt. Seit Image 0.4.0 stellt der BBB Version 2 fest ein, wie AES67 es verlangt (@kap-netz-igmp).
 ]
 
 == Zu Kapitel 3: Zeit auf dem BBB <antworten-3>
@@ -168,7 +168,7 @@ Wenn sich ändert, wogegen der eigene Code gebaut wird. Das SDK enthält ein Abb
 ]
 
 #fa(7)[Warum baut das Rezept einen festen Commit und nicht immer den neuesten?][
-Damit ein Image nachvollziehbar bleibt. Mit `SRCREV = "${AUTOREV}"` fragt bitbake bei jedem Parsen GitHub nach dem neuesten Commit und baut still einen anderen Stand, sobald jemand pusht. Zwei Builds desselben Labors könnten dann verschiedene Programme enthalten, und ein Fehler auf dem Board ließe sich keinem Stand zuordnen. Mit festem `SRCREV` ist ein neuer Stand des Stacks eine sichtbare Änderung im Labor, zusammen mit dem Submodul `aes67/`. Die Version im Paket zeigt ihn an: `0.1.0+git0+c67b8ba7c0` (@kap-plattform-rezept).
+Damit ein Image nachvollziehbar bleibt. Mit `SRCREV = "${AUTOREV}"` fragt bitbake bei jedem Parsen GitHub nach dem neuesten Commit und baut still einen anderen Stand, sobald jemand pusht. Zwei Builds desselben Labors könnten dann verschiedene Programme enthalten, und ein Fehler auf dem Board ließe sich keinem Stand zuordnen. Mit festem `SRCREV` ist ein neuer Stand des Stacks eine sichtbare Änderung im Labor, zusammen mit dem Submodul `aes67/`. Die Version im Paket zeigt ihn an: seit Image 0.4.0 `0.1.0`, der Commit des gleichnamigen Releases, vorher `0.1.0+git0+c67b8ba7c0` (@kap-plattform-rezept).
 ]
 
 #fa(8)[Warum liegen die Einstellungen von `rtp-play` in zwei Dateien?][
@@ -195,6 +195,10 @@ SDP, SAP mit dem Verzeichnis der Ströme und `ptp_mgmt`. Sie nutzen `std::string
 
 #fa(5)[Warum taugen Mitschnitte aus Wireshark als Testdaten besser als selbst gebaute Pakete?][
 Selbst gebaute Pakete prüfen nur das eigene Verständnis der Norm. Hat man etwas falsch verstanden, sind Code und Test auf dieselbe Weise falsch, und der Test besteht trotzdem. Ein Mitschnitt zeigt, was ein echtes Gerät tatsächlich sendet, auch Einzelheiten, an die niemand denkt: die Felder, die Dante ins SDP schreibt, Zeilenenden mit CRLF, den Payload-Typ von SAP mit abschließendem Nullbyte, PTPv1 neben PTPv2. Dazu laufen die Tests mit Mitschnitten auf dem PC, ohne Board und immer mit denselben Daten.
+]
+
+#fa(6)[Welche Fehler findet der Job für armhf, die ein Build auf dem PC übersieht?][
+Fehler, die an der Plattform hängen. Auf dem PC sind `long` und `size_t` 64 Bit breit, auf dem BBB 32 Bit. Eine Rechnung mit Nanosekunden in `long` läuft auf dem PC, auf dem BBB nach gut 2 s über. Ein `char` ohne Vorzeichenangabe ist auf x86 vorzeichenbehaftet, auf ARM nicht; ein Vergleich mit einem Byte über 127 geht dann anders aus. Dazu warnt der Cross-Compiler bei anderen Stellen, etwa bei Vergleichen zwischen `size_t` und `uint64_t`. Der Job baut mit Warnungen als Fehler und führt die Tests unter QEMU aus, so fällt beides auf, bevor Yocto baut (@kap-architektur-ci). Was er nicht findet: Fehler im Zeitverhalten. QEMU läuft viel schneller oder langsamer als der Cortex-A8, ohne RT und ohne Netz.
 ]
 
 == Zu Kapitel 7: Senden, Empfangen, Wiedergabe <antworten-7>
@@ -286,12 +290,12 @@ Auf das Konto von RT geht auch, dass `linux-yocto-rt` den BeagleBone erst freige
 == Zu Kapitel 10: Ausblick <antworten-10>
 
 #fa(1)[Welche offenen Punkte gehören in Schritt 7, und warum gerade dorthin?][
-Sechs Punkte (@tab-offen): Unicast mit SIP als letzte Pflichtlücke, das PICS-Formular, die Frage, ob AES67 die Zeitskala ARB zulässt, die Warnung bei zu kleiner Latenz, die Anmeldung ohne Passwort und die Sanitizer für die neueren Tests. Der Abgleich mit AES67 und die Vorbereitung von `rtp-play` als Dienst sind erledigt. Alle hängen daran, dass Schritt 7 aus dem Labor ein System macht, das andere sehen und nutzen:
+Sieben Punkte (@tab-offen): Unicast mit SIP als letzte Pflichtlücke, das PICS-Formular, die Frage, ob AES67 die Zeitskala ARB zulässt, die Anmeldung ohne Passwort, der Kaltstart mit 0.4.0, ein Dienst für `rtp-tx` und die neue Version von `actions/checkout`. Erledigt sind der Abgleich mit AES67, `rtp-play` als Dienst, die Warnung bei zu kleiner Latenz und die Sanitizer für alle Tests, die jetzt in der CI laufen. Alle, offen oder erledigt, hängen daran, dass Schritt 7 aus dem Labor ein System macht, das andere sehen und nutzen:
 
 - Wer einen AES67-Stack veröffentlicht, muss sagen können, was fehlt, und die Pflichtteile haben.
-- Ein Dienst läuft ohne Aufsicht. Er muss mit einem Neustart des Senders allein zurechtkommen, melden, was geschieht, und vor einer Einstellung warnen, die nicht funktionieren kann.
+- Ein Dienst läuft ohne Aufsicht. Er muss einen Kaltstart und einen Neustart des Senders allein überstehen, melden, was geschieht, und vor einer Einstellung warnen, die nicht funktionieren kann. Dasselbe gilt für den Sender.
 - Ein Gerät, an dem sich jeder ohne Passwort als root anmelden kann, gehört nicht ins Netz.
-- Code, den andere lesen und nutzen, sollte auch unter den Sanitizern sauber sein.
+- Code, den andere lesen und nutzen, sollte auch unter den Sanitizern sauber sein, und eine CI sollte das bei jedem Push zeigen, ohne Warnungen.
 
 Die Punkte unter „Später“ verbessern Latenz oder Klang, aber das System funktioniert auch ohne sie.
 ]
