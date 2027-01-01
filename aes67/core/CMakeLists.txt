@@ -13,6 +13,7 @@ add_library(aes67-core STATIC
     src/sap_directory.cpp
     src/sdp.cpp
     src/sine.cpp
+    src/ssrc_filter.cpp
     src/wav.cpp
 )
 target_include_directories(aes67-core PUBLIC include)

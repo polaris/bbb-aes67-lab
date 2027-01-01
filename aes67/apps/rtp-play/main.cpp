@@ -17,6 +17,11 @@
 // input frames per output period. If the error still exceeds the
 // resync limit, the read position jumps back to the target.
 //
+// Only one source (SSRC) is played. A sender that restarts picks a new
+// SSRC; rtp-play takes it once the old one has been silent for 500 ms,
+// so two senders on the same address never mix in the buffer. Losses
+// are counted from the sequence numbers (RtpStats, RFC 3550 A.1).
+//
 //   rtp-play [-i eth0] [-n name | -f file.sdp] [-D hw:CODEC] [-l ms]
 //            [-P frames] [-B periods] [-R ms] [-T s] [-d seconds] [-r prio]
 
@@ -43,7 +48,9 @@
 #include "aes67/resampler.hpp"
 #include "aes67/rtp.hpp"
 #include "aes67/rtp_time.hpp"
+#include "aes67/rtp_stats.hpp"
 #include "aes67/sdp.hpp"
+#include "aes67/ssrc_filter.hpp"
 
 namespace {
 
@@ -300,6 +307,9 @@ int main(int argc, char** argv)
 
     // Per-second and total counters.
     uint64_t packets = 0, late = 0, partial = 0, too_early = 0, wrong = 0, bad = 0;
+    SsrcFilter source;              // one source; another after 500 ms of silence
+    RtpStats seq(sdp.clock_rate);   // losses of the current source
+    uint64_t lost_before = 0;       // losses of earlier sources
     uint64_t frames_played = 0, frames_silent = 0, xruns = 0;
     Stats err_s, delay_s, fill_s, err_t;
     double err_sum_s = 0; // error of this second, for the controller
@@ -363,9 +373,24 @@ int main(int argc, char** argv)
                 ++wrong;
                 continue;
             }
+            const SsrcDecision sd = source.check(p.ssrc, linux_platform::monotonic_ms());
+            if (sd == SsrcDecision::Rejected)
+                continue; // counted in source.rejected()
+            if (sd == SsrcDecision::Changed) {
+                // The sender restarted and picked a new SSRC (RFC 3550,
+                // 8.2). With mediaclk:direct its timestamps still fit the
+                // buffer; only the sequence numbers start over.
+                std::printf("SSRC 0x%08x -> 0x%08x after %llu ms without packets\n",
+                            source.previous_ssrc(), source.ssrc(),
+                            static_cast<unsigned long long>(source.silent_ms()));
+                lost_before += seq.lost();
+                seq = RtpStats(sdp.clock_rate);
+            }
             ++packets;
             const std::size_t count = p.payload_size / bytes_per_sample(enc);
             const uint32_t frames = static_cast<uint32_t>(count / ch);
+            // Arrival only feeds the jitter, which rtp-play does not show.
+            seq.update(p.sequence, p.timestamp, frames, info.has_time ? info.time : PtpTime{0, 0});
             decode_samples(enc, p.payload, count, samples);
             for (uint32_t f = 0; f < frames; ++f)
                 for (unsigned k = 0; k < kOutChannels; ++k) {
@@ -544,10 +569,11 @@ int main(int argc, char** argv)
             err_sum_s = 0;
             err_count = 0;
             disturbed = false;
-            std::printf("[%4llu s] pkts %llu late %llu early %llu silent %llu xruns %llu "
+            std::printf("[%4llu s] pkts %llu lost %llu late %llu early %llu silent %llu xruns %llu "
                         "err %.3f/%.3f/%.3f delay %.2f/%.2f fill %.2f/%.2f ms ratio %+.2f ppm\n",
                         static_cast<unsigned long long>((now - start) / 1000),
                         static_cast<unsigned long long>(packets),
+                        static_cast<unsigned long long>(lost_before + seq.lost()),
                         static_cast<unsigned long long>(late),
                         static_cast<unsigned long long>(too_early),
                         static_cast<unsigned long long>(frames_silent),
@@ -563,10 +589,18 @@ int main(int argc, char** argv)
             break;
     }
 
-    std::printf("done: %llu packets, %llu late, %llu partly late, %llu too early, %llu wrong PT, "
+    std::printf("done: %llu packets, %llu lost, %llu out of order, %llu duplicates, "
+                "%llu SSRC changes, %llu other SSRC\n",
+                static_cast<unsigned long long>(packets),
+                static_cast<unsigned long long>(lost_before + seq.lost()),
+                static_cast<unsigned long long>(seq.late()),
+                static_cast<unsigned long long>(seq.duplicates()),
+                static_cast<unsigned long long>(source.changes()),
+                static_cast<unsigned long long>(source.rejected()));
+    std::printf("      %llu late, %llu partly late, %llu too early, %llu wrong PT, "
                 "%llu bad, %llu frames played, %llu silent, %llu xruns, %llu stalls, %llu reopens, "
                 "%llu starts, %llu resyncs, err min/mean/max %.3f/%.3f/%.3f ms\n",
-                static_cast<unsigned long long>(packets), static_cast<unsigned long long>(late),
+                static_cast<unsigned long long>(late),
                 static_cast<unsigned long long>(partial),
                 static_cast<unsigned long long>(too_early),
                 static_cast<unsigned long long>(wrong), static_cast<unsigned long long>(bad),

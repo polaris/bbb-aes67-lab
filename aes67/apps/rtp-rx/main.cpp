@@ -33,6 +33,7 @@
 #include "aes67/rtp_stats.hpp"
 #include "aes67/rtp_time.hpp"
 #include "aes67/sdp.hpp"
+#include "aes67/ssrc_filter.hpp"
 #include "aes67/wav.hpp"
 
 namespace {
@@ -42,8 +43,6 @@ using namespace aes67;
 constexpr unsigned kMaxChannels = 8;
 constexpr std::size_t kMaxPayload = 1440; // fits in one Ethernet frame
 constexpr std::size_t kMaxSamples = kMaxPayload / 2; // L16
-// Another SSRC is accepted once the current one was silent this long.
-constexpr uint64_t kSsrcTimeoutMs = 500;
 
 struct Options {
     const char* ifname = "eth0";
@@ -248,10 +247,8 @@ int main(int argc, char** argv)
     measure_offset();
 
     RtpStats stats(sdp.clock_rate);
-    bool have_ssrc = false;
-    uint32_t ssrc = 0;
-    uint64_t last_ssrc_ms = 0; // last packet of the current SSRC
-    uint64_t wrong_stream = 0, bad_packets = 0, ssrc_changes = 0;
+    SsrcFilter source; // another SSRC only after 500 ms without packets
+    uint64_t wrong_stream = 0, bad_packets = 0;
     int32_t peak[kMaxChannels] = {};
     AgeStats age_second, age_total;
 
@@ -274,26 +271,24 @@ int main(int argc, char** argv)
             if (parse_rtp(buf, static_cast<std::size_t>(n), p) != RtpError::Ok ||
                 p.payload_size > kMaxPayload || p.payload_size % (bytes_per_sample(enc) * ch) != 0) {
                 ++bad_packets;
-            } else if (p.payload_type != sdp.payload_type ||
-                       (have_ssrc && p.ssrc != ssrc && now - last_ssrc_ms < kSsrcTimeoutMs)) {
+            } else if (p.payload_type != sdp.payload_type) {
+                ++wrong_stream;
+            } else if (const SsrcDecision sd = source.check(p.ssrc, now);
+                       sd == SsrcDecision::Rejected) {
                 ++wrong_stream;
             } else {
-                if (have_ssrc && p.ssrc != ssrc) {
+                if (sd == SsrcDecision::Changed) {
                     // The sender restarted (e.g. the AVIO after a power
                     // cycle) and picked a new SSRC (RFC 3550, 8.2).
                     // Start the statistics again for the new source.
                     std::printf("SSRC 0x%08x -> 0x%08x after %llu ms without packets, "
                                 "old stream: %llu packets, %llu lost\n",
-                                ssrc, p.ssrc,
-                                static_cast<unsigned long long>(now - last_ssrc_ms),
+                                source.previous_ssrc(), source.ssrc(),
+                                static_cast<unsigned long long>(source.silent_ms()),
                                 static_cast<unsigned long long>(stats.received()),
                                 static_cast<unsigned long long>(stats.lost()));
                     stats = RtpStats(sdp.clock_rate);
-                    ++ssrc_changes;
                 }
-                have_ssrc = true;
-                ssrc = p.ssrc;
-                last_ssrc_ms = now;
                 const std::size_t count = p.payload_size / bytes_per_sample(enc);
                 const uint32_t frames = static_cast<uint32_t>(count / ch);
                 // Receive time on the PTP time scale.
@@ -388,7 +383,7 @@ int main(int argc, char** argv)
                 static_cast<unsigned long long>(stats.resyncs()),
                 static_cast<unsigned long long>(wrong_stream),
                 static_cast<unsigned long long>(bad_packets),
-                static_cast<unsigned long long>(ssrc_changes), info.drops);
+                static_cast<unsigned long long>(source.changes()), info.drops);
     if (age_total.count > 0)
         std::printf("packet age min/mean/max %.3f/%.3f/%.3f ms\n",
                     ms(static_cast<double>(age_total.min)), ms(age_total.mean()),
