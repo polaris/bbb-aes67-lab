@@ -49,7 +49,7 @@ Dieses Kapitel sammelt zum Nachschlagen, was die übrigen Kapitel ausführlich e
     [E26], [`rtp-rx` bleibt Diagnosewerkzeug; `rtp-play` übernimmt nur SSRC-Filter und Verlustzählung, beide aus dem Kern.], [Ein Dienst braucht eine feste Quelle und Zahlen zu Verlusten, aber keine WAV-Dateien und kein Paketalter.], [7],
     table.cell(colspan: 4, text(weight: "bold")[Repositories]),
     [E27], [Stack als eigenes Repository `polenta-aes67`, mit Historie, im Labor als Submodul am alten Pfad `aes67/`.], [Rezept und später Zephyr holen den Stack, ohne die Yocto-Teile; alle Pfade im Labor bleiben gültig.], [1, 10],
-    [E28], [Rezept `polenta-aes67` mit festem `SRCREV`, gleich dem Stand des Submoduls.], [Reproduzierbare Images; ein neuer Stand des Stacks ist eine bewusste Änderung.], [5],
+    [E28], [Rezept `polenta-aes67` mit festem `SRCREV`, seit 0.4.0 der Commit eines Releases; das Submodul darf mit Commits ohne Wirkung auf den Linux-Build vorauslaufen.], [Reproduzierbare Images; ein neuer Stand des Stacks ist eine bewusste Änderung.], [5],
     [E29], [`rtp-play` als Dienst: Init-Skript, Skript mit Neustart, Voreinstellungen im Image und eigene Werte in `/data`.], [Fängt jeden Grund für ein Ende ab; Einstellungen überleben Updates; Syslog bleibt klein.], [5],
     [E30], [CI mit GCC, Clang, Sanitizern und armhf unter QEMU; Releases aus Tags mit Notizen aus dem Changelog, ohne Binärdateien.], [Deckt ab, was von Hand untergeht; Binärdateien aus Debian passen nicht sicher zum Image.], [6],
     [E31], [IGMP fest auf Version 2 (`force_igmp_version`), eingelesen vor dem Netzwerk.], [Mit v3 riss der Strom nach jedem schnellen Neustart ab; AES67 verlangt v2.], [4],

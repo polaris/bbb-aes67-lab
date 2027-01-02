@@ -185,7 +185,7 @@ Yocto teilt das Ergebnis in Pakete. `polenta-aes67` enthält die fünf Programme
   [Fester Commit im Rezept],
   lage: [Das Rezept muss sagen, welchen Stand des Stacks es baut.],
   optionen: [`SRCREV = "${AUTOREV}"` (immer der neueste Commit); fester `SRCREV`; `externalsrc` auf das Submodul im Labor.],
-  wahl: [Fester `SRCREV`, gleich dem Stand des Submoduls `aes67/`. Ein neuer Stand des Stacks ist eine bewusste Änderung im Labor: erst im Submodul pushen, dann `SRCREV` und Submodul gemeinsam nachziehen.],
+  wahl: [Fester `SRCREV`. Ein neuer Stand des Stacks ist eine bewusste Änderung im Labor: erst im Submodul pushen, dann `SRCREV` nachziehen. Seit Image 0.4.0 ist `SRCREV` der Commit eines Releases. Das Submodul `aes67/` zeigt auf den Stand, auf den sich die Doku bezieht; es darf mit Commits vorauslaufen, die den Linux-Build nicht ändern (CI, Doku, Zephyr), seit Januar 2027 etwa mit `apps/zephyr/`.],
   beleg: [Dasselbe Labor baut morgen dasselbe Image. `AUTOREV` fragt bei jedem Parsen GitHub und baut still einen anderen Stand; `externalsrc` hinge vom Arbeitsverzeichnis ab, auch von nicht committeten Änderungen.],
 )
 
