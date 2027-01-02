@@ -1,0 +1,32 @@
+# Settings of the service rtp-tx (/etc/init.d/rtp-tx).
+#
+# This file belongs to the image and is replaced by every update.
+# For your own settings copy it to /data/rtp-tx.conf and change them
+# there. That file is read after this one and survives updates.
+
+# yes: start at boot. Off by default: rtp-tx sends a test tone, and
+# on the single core it takes time from rtp-play.
+RTP_TX_ENABLED=no
+
+# Session name in SAP (-n) and multicast group (-a), port 5004.
+RTP_TX_NAME="BBB rtp-tx"
+RTP_TX_GROUP=239.69.100.1
+
+# Format: channels (-c, 1 to 8), L16 or L24 (-e), packet time in µs
+# (-t: 125, 250, 333, 1000 or 4000), sample rate (-R: 48000 or 96000).
+RTP_TX_CHANNELS=2
+RTP_TX_ENCODING=L24
+RTP_TX_PTIME_US=1000
+RTP_TX_RATE=48000
+
+# SCHED_FIFO priority (-r): below rtp-play (70), above the IRQ threads (50).
+RTP_TX_PRIO=60
+
+# Network interface (-i).
+RTP_TX_IFACE=eth0
+
+# Further options, for example "-f 1000 -l -20" for tone and level.
+RTP_TX_ARGS=""
+
+# The program. A newer build can be tried with /data/rtp-tx.
+RTP_TX_BIN=/usr/bin/rtp-tx

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Plays an AES67 stream at boot through rtp-play, see /etc/default/rtp-play.
+
+. /etc/default/rtp-play
+[ -r /data/rtp-play.conf ] && . /data/rtp-play.conf
+
+NAME=rtp-play
+NAME_VAR=RTP_PLAY
+ENABLED=$RTP_PLAY_ENABLED
+. /usr/libexec/polenta-init
+polenta_init "$1"

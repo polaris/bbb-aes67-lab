@@ -1,0 +1,12 @@
+#!/bin/sh
+# Sends a test stream through rtp-tx, see /etc/default/rtp-tx.
+# Off by default; switch it on in /data/rtp-tx.conf.
+
+. /etc/default/rtp-tx
+[ -r /data/rtp-tx.conf ] && . /data/rtp-tx.conf
+
+NAME=rtp-tx
+NAME_VAR=RTP_TX
+ENABLED=$RTP_TX_ENABLED
+. /usr/libexec/polenta-init
+polenta_init "$1"

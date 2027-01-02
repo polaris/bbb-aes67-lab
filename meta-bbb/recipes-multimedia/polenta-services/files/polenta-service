@@ -1,0 +1,73 @@
+#!/bin/sh
+# Runs a program of the stack as a service and starts it again when it
+# ends, for example because no SAP announcement came yet, the USB audio
+# adapter was missing or ptp4l was not ready.
+#
+#   polenta-service NAME PROGRAM [OPTION]...
+#
+# Called with exec from /usr/libexec/NAME-service, which turns the
+# settings into options. The programs print a status line per second
+# ("[  12 s] pkts ...") and a line for each event. The status line goes
+# to /var/run/NAME.status, the events go to syslog with tag NAME. So
+# syslog (in RAM) does not fill up with one line per second, and the
+# current state is one cat away.
+
+NAME=$1
+BIN=$2
+shift 2
+
+FIFO=/var/run/$NAME.fifo
+STATUS=/var/run/$NAME.status
+CHILD_PID=/var/run/$NAME.child
+RESTART_DELAY=5
+
+running=1
+child=
+sleeper=
+# The shell runs a trap only after the current command. wait returns at
+# once on a signal, sleep does not; so the restart delay is "sleep &
+# wait", and stopping never waits for it.
+on_term() {
+    running=0
+    [ -n "$child" ] && kill -TERM "$child" 2>/dev/null
+    [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
+}
+trap on_term TERM INT
+
+logger -t "$NAME" "service: $BIN $*"
+while [ $running = 1 ]; do
+    rm -f "$FIFO"
+    mkfifo "$FIFO"
+    "$BIN" "$@" >"$FIFO" 2>&1 &
+    child=$!
+    echo "$child" >"$CHILD_PID"
+    exec 3<"$FIFO"
+    while :; do
+        if IFS= read -r line <&3; then
+            case "$line" in
+                "["*) echo "$line" >"$STATUS" ;;
+                *) logger -t "$NAME" -- "$line" ;;
+            esac
+        elif [ $running = 1 ] || ! kill -0 "$child" 2>/dev/null; then
+            # End of output. A read interrupted by TERM fails as well;
+            # then the program is still writing its summary, keep reading.
+            while IFS= read -r line <&3; do
+                case "$line" in "["*) ;; *) logger -t "$NAME" -- "$line" ;; esac
+            done
+            break
+        fi
+    done
+    exec 3<&-
+    wait "$child"
+    rc=$?
+    child=
+    rm -f "$CHILD_PID"
+    [ $running = 1 ] || break
+    logger -t "$NAME" "service: $NAME ended with $rc, restart in $RESTART_DELAY s"
+    sleep $RESTART_DELAY &
+    sleeper=$!
+    wait $sleeper
+    sleeper=
+done
+rm -f "$FIFO" "$STATUS"
+logger -t "$NAME" "service: stopped"

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Turns the settings of rtp-play into options and runs it through
+# polenta-service, which restarts it and splits its output.
+
+. /etc/default/rtp-play
+[ -r /data/rtp-play.conf ] && . /data/rtp-play.conf
+
+set -- -i "$RTP_PLAY_IFACE" -D "$RTP_PLAY_DEVICE" -l "$RTP_PLAY_LATENCY_MS" \
+       -c "$RTP_PLAY_CHANNEL" -r "$RTP_PLAY_PRIO"
+if [ -n "$RTP_PLAY_SDP" ]; then
+    set -- "$@" -f "$RTP_PLAY_SDP"
+else
+    set -- "$@" -n "$RTP_PLAY_NAME"
+fi
+# RTP_PLAY_ARGS is split into words on purpose.
+# shellcheck disable=SC2086
+set -- "$@" $RTP_PLAY_ARGS
+
+# exec keeps the PID, which the init script has in /var/run/rtp-play.pid.
+exec /usr/libexec/polenta-service rtp-play "$RTP_PLAY_BIN" "$@"

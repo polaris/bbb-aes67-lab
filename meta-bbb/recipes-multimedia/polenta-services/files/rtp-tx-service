@@ -1,0 +1,16 @@
+#!/bin/sh
+# Turns the settings of rtp-tx into options and runs it through
+# polenta-service, which restarts it and splits its output.
+
+. /etc/default/rtp-tx
+[ -r /data/rtp-tx.conf ] && . /data/rtp-tx.conf
+
+set -- -i "$RTP_TX_IFACE" -n "$RTP_TX_NAME" -a "$RTP_TX_GROUP" \
+       -c "$RTP_TX_CHANNELS" -e "$RTP_TX_ENCODING" -t "$RTP_TX_PTIME_US" \
+       -R "$RTP_TX_RATE" -r "$RTP_TX_PRIO"
+# RTP_TX_ARGS is split into words on purpose.
+# shellcheck disable=SC2086
+set -- "$@" $RTP_TX_ARGS
+
+# exec keeps the PID, which the init script has in /var/run/rtp-tx.pid.
+exec /usr/libexec/polenta-service rtp-tx "$RTP_TX_BIN" "$@"
