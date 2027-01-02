@@ -309,7 +309,7 @@ bbb-aes67-lab/                      Git-Repository, Zweig master
 │   ├── recipes-kernel/linux/       Kernel: RT, CPTS, mqprio, USB-Audio
 │   ├── recipes-connectivity/       linuxptp (Dienste), eth-queues, sysctl-conf
 │   ├── recipes-core/               Image bbb-image, irq-prio
-│   └── recipes-multimedia/         polenta-aes67, rtp-play-service
+│   └── recipes-multimedia/         polenta-aes67, polenta-services
 ├── meta-bbb-swupdate/              Layer für SWUpdate und das A/B-Update
 ├── aes67/                          Submodul polenta-aes67: der Stack (CMake)
 │   ├── core/                       portabler Kern: Protokolle, Zeit, Puffer
@@ -325,7 +325,7 @@ bbb-aes67-lab/                      Git-Repository, Zweig master
 ```
 ]
 
-Der Stack liegt seit Schritt 7 in einem eigenen Repository, `polenta-aes67` auf GitHub. Das Labor bindet es als Git-Submodul unter `aes67/` ein; geklont wird deshalb mit `git clone --recurse-submodules`. Das Rezept `meta-bbb/recipes-multimedia/polenta-aes67` holt den Stack von dort ins Image, seit Image 0.4.0 das Release 0.1.0. Außerhalb des Repositorys liegen der Yocto-Build unter `~/bitbake-builds/poky-wrynose` und das SDK unter `~/sdk/bbb-6.0.4`. Auf dem Board liegen die Konfiguration von PTP unter `/etc/linuxptp/ptp4l.conf` und die eigenen Programme unter `/data`.
+Der Stack liegt seit Schritt 7 in einem eigenen Repository, `polenta-aes67` auf GitHub. Das Labor bindet es als Git-Submodul unter `aes67/` ein; geklont wird deshalb mit `git clone --recurse-submodules`. Das Rezept `meta-bbb/recipes-multimedia/polenta-aes67` holt den Stack von dort ins Image, seit Image 0.5.0 das Release 0.1.1. Außerhalb des Repositorys liegen der Yocto-Build unter `~/bitbake-builds/poky-wrynose` und das SDK unter `~/sdk/bbb-6.0.4`. Auf dem Board liegen die Konfiguration von PTP unter `/etc/linuxptp/ptp4l.conf` und die eigenen Programme unter `/data`.
 
 == Wichtige Funde auf einen Blick <kap-ueberblick-stand>
 

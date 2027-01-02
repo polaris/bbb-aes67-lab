@@ -302,6 +302,8 @@ Der Puffer (`core/playout.hpp`) ist ein Ring mit 8192 Frames. Ein Paket landet a
   caption: [Zustände von `rtp-play`.],
 ) <abb-zustaende>
 
+*Start.* Bevor die Schleife beginnt, öffnet `rtp-play` das ALSA-Gerät und die PHC, sperrt seinen Speicher (`mlockall`) und setzt die Priorität. Erst danach tritt es der Gruppe bei. Bis Polenta 0.1.0 war es umgekehrt: Der Socket nahm schon Pakete an, während die langsamen Schritte liefen. Beim Booten, mit kaltem Seiten-Cache und viel Last, dauerten sie länger, als der Puffer des Sockets reicht (`rmem_default` 180 KB, etwa 80 Pakete). So gingen bei jedem Boot 7 bis 34 Pakete verloren, von Hand gestartet keines. Die Zahl der verlorenen Pakete war jedes Mal gleich den `RcvbufErrors` in `/proc/net/snmp`; ein Messskript beim Booten legte die Verluste in die erste Sekunde nach dem Beitritt. Seit 0.1.1 gehen beim Booten keine Pakete mehr verloren.
+
 *Anlauf.* Beim Start füllt `rtp-play` den ALSA-Puffer mit Stille, das startet die Wiedergabe. In den ersten Perioden wächst `snd_pcm_delay` von 2 bis 3 ms auf 7 ms, weil `snd-usb-audio` seine USB-Warteschlange füllt. Solange bleibt die Ausgabe still, und die Leseposition folgt dem Ziel. Umgeschaltet wird, wenn die Verzögerung 8 Perioden lang nicht mehr gewachsen ist und die nächste Periode vollständig im Puffer liegt. Das dauert meist 14 Perioden.
 
 *Stillstand.* Nimmt ALSA 100 ms lang keine Daten, gilt die Ausgabe als stehend: `rtp-play` meldet den Zustand von ALSA und startet die Ausgabe neu. Meldet ALSA mehr als zehnmal hintereinander „bereit“, ohne dass geschrieben wird, wartet die Schleife 1 ms. Ohne diese Bremse liefe sie mit hoher Priorität im Kreis, und der Watchdog setzte das Board zurück. Das ist einmal passiert.
@@ -384,6 +386,7 @@ Standard: Latenz 10 ms, Perioden von 48 Frames, 4 Perioden im ALSA-Puffer, Resyn
     [Neustart des Senders (neue SSRC)], [Wechsel nach 1,06 s Stille, 0 verspätet, 0 Underruns, kein Resync],
     [Zweiter Sender auf derselben Adresse], [alle 5999 fremden Pakete abgewiesen],
     [Als Dienst nach dem Booten, 149 s], [19 Pakete verloren in den ersten Sekunden, danach keines; 0 Underruns],
+    [Als Dienst nach dem Booten, Beitritt zur Gruppe zuletzt (seit Polenta 0.1.1), vier Boots], [0 Pakete verloren, 0 `RcvbufErrors`],
     [Kaltstart, Step der Systemuhr um 18,6 s (0.3.0)], [2 Resyncs, 332 verspätet, 0,33 s Stille],
     [Steps mit `date -s` und `phc2sys` (seit Polenta 0.1.0)], [alle erkannt, 0 Resyncs, 0 Stille],
   ),

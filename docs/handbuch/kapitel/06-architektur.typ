@@ -198,9 +198,9 @@ Seit dem eigenen Repository baut GitHub Actions den Stack bei jedem Push auf `ma
   caption: [Die Jobs der CI. Ein Lauf dauert unter einer Minute.],
 )
 
-Ein Release entsteht aus einem Tag `vX.Y.Z` (`.github/workflows/release.yml`). Der Workflow lässt zuerst die CI laufen, prüft, dass der Tag zur Version in `project()` passt, und veröffentlicht den Abschnitt für diese Version aus `CHANGELOG.md` als Release-Notizen. Die Quell-Archive hängt GitHub selbst an. Das erste Release ist Polenta 0.1.0 vom 01.01.2027.
+Ein Release entsteht aus einem Tag `vX.Y.Z` (`.github/workflows/release.yml`). Der Workflow lässt zuerst die CI laufen, prüft, dass der Tag zur Version in `project()` passt, und veröffentlicht den Abschnitt für diese Version aus `CHANGELOG.md` als Release-Notizen. Die Quell-Archive hängt GitHub selbst an. Das erste Release ist Polenta 0.1.0 vom 01.01.2027, das zweite 0.1.1 vom 02.01.2027 mit der Korrektur der Verluste beim Start.
 
-Zwei Stolpersteine beim Einrichten: Der Token von `gh` braucht das Recht `workflow`, sonst lehnt GitHub jeden Push ab, der eine Datei unter `.github/workflows/` ändert. Und `actions/checkout@v4` läuft noch auf Node.js 20, das GitHub abkündigt; die Warnung verschwindet mit `@v5`.
+Zwei Stolpersteine beim Einrichten: Der Token von `gh` braucht das Recht `workflow`, sonst lehnt GitHub jeden Push ab, der eine Datei unter `.github/workflows/` ändert. Und `actions/checkout@v4` lief noch auf Node.js 20, das GitHub abkündigt. Seit Polenta 0.1.1 nutzen die Workflows `@v7` auf Node.js 24; die Änderungen von v5 bis v7 betreffen nur `pull_request_target` und `workflow_run`, die hier nicht vorkommen.
 
 #entscheidung(
   [CI mit vier Jobs, Releases aus Tags, nur Quellen],

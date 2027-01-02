@@ -37,7 +37,7 @@ The stack covers the part of AES67 that Dante uses in AES67 mode, not the whole 
 - Multicast only, no unicast and no SIP. Discovery through SAP only. No RTCP.
 - Playback is 2 channels at 16 bit, because of the adapter used here.
 - Tested only against a Dante AVIO USB and its own sender.
-- The image contains the programs and starts `rtp-play` at boot as a service, with its settings in `/etc/default/rtp-play` and your own values in `/data/rtp-play.conf`. The other programs, including `rtp-tx`, are started by hand.
+- The image contains the programs and runs `rtp-play` and `rtp-tx` as services, with their settings in `/etc/default/` and your own values in `/data/rtp-play.conf` and `/data/rtp-tx.conf`. `rtp-play` starts at boot; `rtp-tx` is off until you switch it on, because it sends a test tone. The other programs are started by hand.
 
 The image is meant for development. If you follow the guide, root has no password and updates are not signed. Do not use it on an untrusted network.
 
@@ -60,7 +60,32 @@ The tests run without a board. They use packets captured from the AVIO.
 
 Hardware used here: a BeagleBone Black, a Dante AVIO USB, a Cisco SG250-08 switch that prioritizes by DSCP, and a Behringer UCA202 for playback. Power the board through the barrel jack: on a USB port the supply dropped under load, and the audio adapter disconnected.
 
-1. **Image.** [docs/anleitung.md](docs/anleitung.md) describes every step, from setting up Yocto to booting the board (in German). The layers here need `meta-oe` and `meta-swupdate`, both on the `wrynose` branch. `bitbake bbb-image` builds the SD card image, `bitbake update-image` builds the update file for SWUpdate.
+1. **Image.** The short way from a clone of this repository, on Ubuntu or WSL2 with the [host packages for Yocto](https://docs.yoctoproject.org/ref-manual/system-requirements.html) installed. The lab itself lives in `~/src/bbb-aes67-lab`; `conf/local.inc` refers to that path.
+
+   ```bash
+   python3 -m venv ~/bitbake-setup-venv && . ~/bitbake-setup-venv/bin/activate
+   pip install bitbake-setup
+   bitbake-setup settings set --global default top-dir-prefix $HOME
+   bitbake-setup init --non-interactive poky-wrynose poky distro/poky machine/qemux86-64
+   deactivate
+
+   cd ~/bitbake-builds/poky-wrynose
+   git clone -b wrynose https://git.openembedded.org/meta-openembedded layers/meta-openembedded
+   git clone -b wrynose https://github.com/sbabic/meta-swupdate layers/meta-swupdate
+   ln -s ~/src/bbb-aes67-lab/meta-bbb layers/meta-bbb
+   ln -s ~/src/bbb-aes67-lab/meta-bbb-swupdate layers/meta-bbb-swupdate
+
+   . build/init-build-env build
+   bitbake-config-build enable-fragment machine/beaglebone-yocto
+   bitbake-config-build enable-fragment core/yocto/root-login-with-empty-password
+   bitbake-layers add-layer ../layers/meta-openembedded/meta-oe ../layers/meta-swupdate \
+       ../layers/meta-bbb ../layers/meta-bbb-swupdate
+   echo "require $HOME/src/bbb-aes67-lab/conf/local.inc" >> conf/local.conf
+   bitbake bbb-image        # SD card image
+   bitbake update-image     # update file for SWUpdate
+   ```
+
+   [docs/anleitung.md](docs/anleitung.md) (in German) explains every step and builds the layers from scratch, and it covers what comes next: writing the SD card, the serial console, the switch, the AVIO as grandmaster and updates.
 
 2. **SDK.** `bitbake bbb-image -c populate_sdk` builds an installer in `tmp/deploy/sdk/`. Run it, then load the environment it installs.
 
@@ -83,7 +108,7 @@ rtp-rx -d 10 -o /tmp/rtp-rx.wav         # record 10 s and print statistics
 /data/rtp-tx -r 60                      # your own build: send 440 Hz left, 880 Hz right
 ```
 
-`rtp-play` already runs as a service and holds the audio adapter. To play with your own build, put `RTP_PLAY_BIN=/data/rtp-play` into `/data/rtp-play.conf` and run `/etc/init.d/rtp-play restart`.
+`rtp-play` already runs as a service and holds the audio adapter. To play with your own build, put `RTP_PLAY_BIN=/data/rtp-play` into `/data/rtp-play.conf` and run `/etc/init.d/rtp-play restart`. The service `rtp-tx` works the same way: `RTP_TX_ENABLED=yes` in `/data/rtp-tx.conf`, then `/etc/init.d/rtp-tx start`.
 
 `-h` lists the options of each program.
 
@@ -96,7 +121,7 @@ rtp-rx -d 10 -o /tmp/rtp-rx.wav         # record 10 s and print statistics
 | `aes67/platform/linux/` | Sockets, clocks and ALSA |
 | `aes67/apps/` | The programs: `sap-list`, `rtp-rx`, `rtp-tx`, `rtp-play`, `clock-info` |
 | `aes67/tests/` | Tests for the core, with captured packets |
-| [meta-bbb/](meta-bbb/) | Yocto layer: image, kernel configuration, PTP services, network queues, IRQ priorities |
+| [meta-bbb/](meta-bbb/) | Yocto layer: image, kernel configuration, PTP services, network queues, IRQ priorities, the stack and its services, IGMPv2 |
 | [meta-bbb-swupdate/](meta-bbb-swupdate/) | Yocto layer: A/B partitions, U-Boot script, SWUpdate |
 | [conf/local.inc](conf/local.inc) | Build settings, included from `local.conf` |
 
@@ -111,9 +136,8 @@ The documentation is in German.
 
 ## Next steps
 
-1. A service for `rtp-tx`, with its own configuration like `rtp-play`, which already starts at boot.
-2. Fill the mandatory gap against the AES67 standard: unicast with SIP.
-3. Port the core to Zephyr on an STM32 with Ethernet and PTP timestamps.
+1. Fill the mandatory gap against the AES67 standard: unicast with SIP.
+2. Port the core to Zephyr on an STM32 with Ethernet and PTP timestamps.
 
 ## License
 

@@ -5,7 +5,7 @@
 
 = Ausblick <kap-ausblick>
 
-Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, und die meisten Stolpersteine sind verstanden. Schritt 7 hat begonnen: Der Abgleich mit AES67 ist gemacht, L16 und der Sender mit Optionen sind fertig, `rtp-play` läuft als Dienst, der Stack hat ein eigenes Repository mit CI und dem ersten Release, und ein Rezept bringt ihn ins Image. Dieses Kapitel sammelt, was offen ist, und schaut auf die beiden nächsten Etappen: Schritt 7 und Zephyr auf dem STM32.
+Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, und die meisten Stolpersteine sind verstanden. Schritt 7 hat begonnen: Der Abgleich mit AES67 ist gemacht, L16 und der Sender mit Optionen sind fertig, `rtp-play` und `rtp-tx` laufen als Dienste, der Stack hat ein eigenes Repository mit CI und Releases, und ein Rezept bringt ihn ins Image. Dieses Kapitel sammelt, was offen ist, und schaut auf die beiden nächsten Etappen: Schritt 7 und Zephyr auf dem STM32.
 
 == Offene Punkte
 
@@ -18,8 +18,6 @@ Phase 1 ist bis auf Schritt 7 fertig: Der BBB empfängt, sendet und spielt ab, u
     [PICS ausfüllen], [Konformität erklärt man mit dem Formular aus AES67, Annex G. Dafür müsste die Norm vorliegen.], [1],
     [Zeitskala ARB], [Prüfen, ob AES67 sie zulässt.], [2],
     [Anmelden ohne Passwort], [Vor einer Veröffentlichung abschalten.], [5],
-    [Dienst für `rtp-tx`], [Init-Skript und Einstellungen wie bei `rtp-play`, mit gemeinsamem Skript.], [5],
-    [`actions/checkout@v5`], [Die CI warnt, dass `@v4` auf dem abgekündigten Node.js 20 läuft.], [6],
     table.cell(colspan: 3, text(weight: "bold")[Später, nach Bedarf]),
     [Messung am Ausgang], [Verzögerung zwischen Ausgang des AVIO und des Adapters mit einem Oszilloskop messen (Aufgabe 7 von Schritt 6).], [7],
     [Latenz senken], [Kleinerer ALSA-Puffer, weniger Reserve; nicht ausprobiert.], [1, 7],
@@ -42,9 +40,9 @@ Schritt 7 macht aus dem Labor ein vorzeigbares System. Am Ende soll ein frisch b
 + Den Stack mit seiner Geschichte in ein eigenes Repository auslagern. Erledigt: `polenta-aes67` auf GitHub. `git filter-repo` hat nur den Ordner `aes67/` und die Konformitätsliste behalten, mit den 16 Commits, die sie ändern; der Ordner wurde zur neuen Wurzel. Im Labor steht an seiner Stelle ein Submodul am selben Pfad.
 + Abgleich mit AES67: Was fehlt, ist es Pflicht oder optional? Erledigt, das Ergebnis steht in `aes67/docs/aes67-konformitaet.md`. L16 ist umgesetzt, Unicast mit SIP zurückgestellt.
 + Entscheiden, was `rtp-play` als Dienst von `rtp-rx` übernimmt. Erledigt: den SSRC-Filter und die Zählung der Verluste, beide als Module im Kern; `rtp-rx` bleibt Diagnosewerkzeug.
-+ Ein Rezept in `meta-bbb` mit `inherit cmake`, Init-Skript und Konfigurationsdatei (welcher Strom, welche Latenz). Erledigt: Das Rezept bringt den Stack ins Image (@kap-plattform-rezept), ein zweites startet `rtp-play` als Dienst mit Einstellungen in `/etc/default/rtp-play` und `/data/rtp-play.conf` (@kap-plattform-dienst). Ein Dienst für `rtp-tx` fehlt noch.
++ Ein Rezept in `meta-bbb` mit `inherit cmake`, Init-Skript und Konfigurationsdatei (welcher Strom, welche Latenz). Erledigt: Das Rezept bringt den Stack ins Image (@kap-plattform-rezept), ein zweites startet `rtp-play` als Dienst mit Einstellungen in `/etc/default/rtp-play` und `/data/rtp-play.conf` (@kap-plattform-dienst). Seit Image 0.5.0 gibt es auch einen Dienst für `rtp-tx`, abgeschaltet als Voreinstellung; beide nutzen ein gemeinsames Skript.
 + Image bauen und per SWUpdate einspielen. Erledigt mit 0.2.0 bis 0.4.0. Der Kaltstart mit 0.3.0 spielte ohne Anmeldung, zeigte aber den Step der Systemuhr (@kap-programme-play-zeit); 0.4.0 behebt ihn. Der Kaltstart mit 0.4.0 spielte ohne Resync; der Step fiel dabei vor den Beginn der Wiedergabe, der Fall während der Wiedergabe ist mit `date -s` nachgestellt.
-+ README, Lizenz und Anleitung fertigstellen; entscheiden, was öffentlich auf GitHub kommt. Für den Stack erledigt: README, MIT-Lizenz, Changelog, CI und das Release 0.1.0 (@kap-architektur-ci). Für das Labor offen.
++ README, Lizenz und Anleitung fertigstellen; entscheiden, was öffentlich auf GitHub kommt. Für den Stack erledigt: README, MIT-Lizenz, Changelog, CI und die Releases 0.1.0 und 0.1.1 (@kap-architektur-ci). Für das Labor: README mit einem kurzen Weg vom Klon zum Image; offen bleibt die Anmeldung ohne Passwort.
 
 #figure(
   diagram(

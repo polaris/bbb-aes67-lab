@@ -1471,3 +1471,30 @@ Mit v2 kein Abriss. Ob Kernel oder SG250 bei v3 falsch liegt, bleibt ohne Mitsch
 - Systemuhr um 30 s vorgestellt, `phc2sys` stellt zurück: 2 Steps erkannt, 0 Resyncs, 0 Stille, 0 verloren.
 
 **Kaltstart mit 0.4.0**, neues Netzteil 5 V / 2 A an der Hohlbuchse: PHY und Netz sofort da, kein VBUS-Fehler in `dmesg`, IGMP `V2`. `rtp-play` spielt ohne Anmeldung, nach 83 s: 34 Pakete verloren (alle am Anfang), 0 verspätet, 0 Stille, 0 Underruns, kein Resync. `ptp4l` wurde nach 26 s SLAVE, `phc2sys` stellte die Uhr gleich danach; die SAP-Ankündigung des AVIO kam erst später. Der Step fiel also wieder vor die Wiedergabe. Ob er in die Wiedergabe fällt, hängt davon ab, wann der AVIO ankündigt (alle 30 s), und lässt sich beim Kaltstart nicht steuern. Der Fall selbst ist mit `date -s` nachgestellt, in beide Richtungen (siehe oben).
+
+### Dienst für rtp-tx, Verluste beim Start, Polenta 0.1.1 (Image 0.5.0)
+
+**Gemeinsame Dienste.** Das Rezept `rtp-play-service` heißt jetzt `polenta-services` und baut drei Pakete: `polenta-services` mit `/usr/libexec/polenta-service` (Neustart, FIFO, Statusdatei, Syslog; vorher `rtp-play-service`) und `/usr/libexec/polenta-init` (`start`, `stop`, `restart`, `status`), dazu `rtp-play-service` und `rtp-tx-service` mit Init-Skript (fünf Zeilen), Startskript (Einstellungen → Optionen, dann `exec polenta-service NAME BIN ...`) und `/etc/default/NAME`. `exec` behält die PID aus der PID-Datei. `rtp-tx` startet als S41, stoppt als K14, ist aber abgeschaltet (`RTP_TX_ENABLED=no`); Voreinstellungen: `BBB rtp-tx`, 239.69.100.1, 2 Kanäle, L24, 1 ms, 48 kHz, FIFO 60.
+
+Tests mit 0.5.0:
+
+- `rtp-tx` aus: `start` meldet `disabled (set RTP_TX_ENABLED=yes in /data/rtp-tx.conf)`.
+- Eingeschaltet: sendet, Statuszeile `[  40 s] pkts 39999 wake ... tx ...`. `rtp-play` lief weiter, beim Start des Senders 28 stille Frames (0,6 ms), danach keine.
+- `stop` 0,08 s mit Zusammenfassung im Syslog, keine Reste in `/var/run`; `restart` läuft; `kill -9` → nach 5 s neu gestartet (`ended with 137`).
+- Neustart mit eingeschaltetem Sender: beide starten. `rtp-tx` scheiterte zweimal mit `eth0: Cannot assign requested address` (bei S41 ist DHCP noch nicht fertig), nach 10 s sendete es. `rtp-play` 0 Verluste.
+
+**Verluste beim Start.** Bisher 19, 10, 34 Pakete pro Boot, von Hand gestartet 0. Drei Neustarts mit Blick auf `/proc/net/snmp`:
+
+| Boot | `lost` | `RcvbufErrors` |
+| --- | --- | --- |
+| 1 | 7 | 7 |
+| 2 | 25 | 25 |
+| 3 | 24 | 24 |
+
+Also Überlauf des Socket-Puffers, nicht Netz oder IGMP. Ein Messskript als S39 (vorübergehend, danach entfernt) schrieb alle 0,2 s Laufzeit, `RcvbufErrors` und Statuszeile: 8 Verluste zwischen 36,84 und 37,22 s, vor der ersten Statuszeile, die mit `pkts 1081` 81 Pakete Rückstau zeigte. Ursache: `rtp-play` trat der Gruppe bei und öffnete danach ALSA und PHC, rief `mlockall` auf und setzte die Priorität. Beim Booten (kalter Seiten-Cache, Last) dauert das länger, als `rmem_default` (180 224 Byte, etwa 80 Pakete) reicht.
+
+Korrektur: Beitritt zur Gruppe direkt vor der Hauptschleife. Drei Boots mit dem Programm aus `/data`, einer mit 0.5.0: jeweils 0 verloren, 0 `RcvbufErrors`. Zweimal fiel dabei der Step von `phc2sys` in die Wiedergabe, beide erkannt, ohne Resync.
+
+**Polenta 0.1.1.** `fix(rtp-play): join the multicast group after the slow setup steps`, `ci: update actions/checkout to v7` (v4 lief auf Node.js 20; v5 bis v7 ändern sonst nur `pull_request_target` und `workflow_run`), `chore(release): 0.1.1`. CI grün, Release über den Tag `v0.1.1`. Das Rezept baut `57fa503`, `PV = "0.1.1"`; das Submodul steht auf demselben Commit.
+
+Die README des Labors hat jetzt einen kurzen Weg vom Klon zum Image (bitbake-setup, zwei Layer klonen, zwei Symlinks, Fragmente, `add-layer`, `require`).

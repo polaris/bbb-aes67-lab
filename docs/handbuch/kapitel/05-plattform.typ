@@ -116,7 +116,7 @@ Die Kommandozeile setzt das Bootskript: `console=ttyS0,115200 panic=5 omap_wdt.e
     [`eth-queues`, `irq-prio`], [Eigene Init-Skripte: TX-Queues, Prioritäten der Interrupt-Threads.],
     [`alsa-utils`, `kernel-module-snd-usb-audio`], [Audio über USB.],
     [`polenta-aes67`], [Der Stack: `sap-list`, `rtp-rx`, `rtp-play`, `rtp-tx`, `clock-info` in `/usr/bin` (@kap-plattform-rezept).],
-    [`rtp-play-service`], [Startet `rtp-play` beim Booten und hält es am Laufen (@kap-plattform-dienst).],
+    [`rtp-play-service`, `rtp-tx-service`], [Dienste für `rtp-play` (startet beim Booten) und `rtp-tx` (abgeschaltet), aus dem Rezept `polenta-services` (@kap-plattform-dienst).],
     [`sysctl-conf`], [Kernel-Einstellungen aus `/etc/sysctl.conf` beim Booten, derzeit IGMP in Version 2 (@kap-plattform-sysctl).],
     [`swupdate`, `swupdate-www`, `u-boot-env`, `libubootenv-bin`, `hwrevision`, `swupdate-ab-select`, `update-confirm`], [Updates (aus `meta-bbb-swupdate`).],
     [`ssh-server-dropbear`, `tools-debug`], [Zugang und `gdbserver` (aus `local.inc`).],
@@ -124,7 +124,7 @@ Die Kommandozeile setzt das Bootskript: `console=ttyS0,115200 panic=5 omap_wdt.e
   caption: [Was `bbb-image` zu `core-image-minimal` hinzufügt.],
 )
 
-Das Modul für USB-Audio muss ausdrücklich in die Liste. Die Maschine empfiehlt zwar `kernel-modules`, das wirkt aber nur über `packagegroup-base`, und die ist in `core-image-minimal` nicht enthalten. Die Version des Images steht in `/etc/bbb-version` (`BBB_VERSION` in `meta-bbb/conf/layer.conf`). 0.2.0 ist die erste mit dem Stack im Image, 0.3.0 die erste, die `rtp-play` als Dienst startet. 0.4.0 bringt Polenta 0.1.0 mit der Erkennung von Steps in `rtp-play` und stellt IGMP auf Version 2.
+Das Modul für USB-Audio muss ausdrücklich in die Liste. Die Maschine empfiehlt zwar `kernel-modules`, das wirkt aber nur über `packagegroup-base`, und die ist in `core-image-minimal` nicht enthalten. Die Version des Images steht in `/etc/bbb-version` (`BBB_VERSION` in `meta-bbb/conf/layer.conf`). 0.2.0 ist die erste mit dem Stack im Image, 0.3.0 die erste, die `rtp-play` als Dienst startet. 0.4.0 bringt Polenta 0.1.0 mit der Erkennung von Steps in `rtp-play` und stellt IGMP auf Version 2. 0.5.0 bringt Polenta 0.1.1 ohne Verluste beim Start und den Dienst für `rtp-tx`.
 
 Das System startet mit `sysvinit`. Die Skripte in `/etc/init.d` laufen im Runlevel 5 nach ihren Namen sortiert:
 
@@ -139,7 +139,7 @@ Das System startet mit `sysvinit`. Die Skripte in `/etc/init.d` laufen im Runlev
     [`S16irq-prio`], [USB und USB-DMA auf SCHED_FIFO 80 (einmalig).],
     [`S20ptp4l`, `S20syslog`], [PTP-Client mit FIFO 40; Syslog in `/var/log` (RAM).],
     [`S30phc2sys`], [Systemuhr nach der PHC, FIFO 40.],
-    [`S40rtp-play`], [Wiedergabe als Dienst; `rtp-play` selbst mit FIFO 70 (@kap-plattform-dienst).],
+    [`S40rtp-play`, `S41rtp-tx`], [Wiedergabe und Sender als Dienste; `rtp-play` mit FIFO 70, `rtp-tx` mit 60 und nur, wenn eingeschaltet (@kap-plattform-dienst).],
     [`S70swupdate`], [Update-Server.],
     [`S99update-confirm`], [Bestätigt ein frisch eingespieltes Update.],
   ),
@@ -156,8 +156,8 @@ Das Rezept `meta-bbb/recipes-multimedia/polenta-aes67/polenta-aes67_git.bb` holt
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=7ffc3c21..."
 SRC_URI = "git://github.com/polaris/polenta-aes67.git;protocol=https;branch=master"
-SRCREV = "ef308dcc55c745ca743e05010665392c49227c7d"
-PV = "0.1.0"
+SRCREV = "57fa503ec1630561d78420e5c68272e9348a327e"
+PV = "0.1.1"
 DEPENDS = "alsa-lib"
 inherit cmake
 EXTRA_OECMAKE = "-DAES67_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo"
@@ -169,7 +169,7 @@ EXTRA_OECMAKE = "-DAES67_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo"
     table.header[Zeile][Warum],
     [`LIC_FILES_CHKSUM`], [Prüfsumme der Lizenzdatei. Ändert sich der Text, bricht der Build ab, und jemand muss die neue Lizenz ansehen.],
     [`SRC_URI`, `SRCREV`], [Öffentliches Repository über HTTPS, also ohne SSH-Schlüssel im Build. Der Commit ist fest, siehe die Entscheidung unten.],
-    [`PV`], [Version aus `project()` in CMake. `SRCREV` ist der Commit des Releases `v0.1.0`, deshalb ohne `+git`. Bis Image 0.3.0 baute das Rezept einen Stand zwischen zwei Releases, damals `0.1.0+git`; im Paket stand daraus `0.1.0+git0+c67b8ba7c0`.],
+    [`PV`], [Version aus `project()` in CMake. `SRCREV` ist der Commit eines Releases (seit Image 0.5.0 `v0.1.1`), deshalb ohne `+git`. Bis Image 0.3.0 baute das Rezept einen Stand zwischen zwei Releases, damals `0.1.0+git`; im Paket stand daraus `0.1.0+git0+c67b8ba7c0`.],
     [`DEPENDS`], [`rtp-play` braucht die Header und die Bibliothek von ALSA zum Bauen. Die Abhängigkeit zur Laufzeit (`alsa-lib`, `libstdc++`) findet Yocto selbst.],
     [`inherit cmake`], [Konfigurieren, bauen und `cmake --install` mit der Toolchain von Yocto. Die Install-Regel in `apps/CMakeLists.txt` legt die Programme nach `/usr/bin`.],
     [`EXTRA_OECMAKE`], [Derselbe Build-Typ wie das Preset `bbb`, also dieselbe Optimierung wie bei den gemessenen Programmen. Die Tests schalten sich beim Cross-Build selbst ab; die Zeile sagt es ausdrücklich.],
@@ -193,19 +193,21 @@ Yocto teilt das Ergebnis in Pakete. `polenta-aes67` enthält die fünf Programme
 
 Die Programme unter `/usr/bin` findet die Shell über `PATH`. Neuere Stände aus der Entwicklung liegen weiter unter `/data` und werden mit vollem Pfad gestartet, also `/data/rtp-play`. So ist immer klar, welcher Stand läuft.
 
-== Der Dienst rtp-play <kap-plattform-dienst>
+== Die Dienste rtp-play und rtp-tx <kap-plattform-dienst>
 
-Ein frisch gestartetes Board soll ohne Anmeldung abspielen. Das Rezept `meta-bbb/recipes-multimedia/rtp-play-service` bringt dafür drei Dateien ins Image:
+Ein frisch gestartetes Board soll ohne Anmeldung abspielen und auf Wunsch senden. Das Rezept `meta-bbb/recipes-multimedia/polenta-services` baut dafür drei Pakete: `polenta-services` mit den gemeinsamen Skripten, `rtp-play-service` und `rtp-tx-service` mit je einem Init-Skript, einem kleinen Startskript und den Voreinstellungen. Bis Image 0.4.0 hieß das Rezept `rtp-play-service` und kannte nur `rtp-play`.
 
 #figure(
   table(
     columns: (auto, 1fr),
     table.header[Datei][Aufgabe],
-    [`/etc/init.d/rtp-play`], [Init-Skript mit `start`, `stop`, `restart` und `status`. Startet als S40 nach `ptp4l` und `phc2sys`, stoppt als K15, solange Netz und PTP noch laufen.],
-    [`/usr/libexec/rtp-play-service`], [Startet `rtp-play` mit den Einstellungen und nach einem Ende 5 s später neu. Verteilt die Ausgabe auf Syslog und Statusdatei.],
-    [`/etc/default/rtp-play`], [Voreinstellungen. Eine Datei `/data/rtp-play.conf` wird danach gelesen und überschreibt einzelne Werte.],
+    [`/usr/libexec/polenta-service`], [Gemeinsam. Startet ein Programm und nach einem Ende 5 s später neu. Verteilt die Ausgabe auf Syslog und Statusdatei.],
+    [`/usr/libexec/polenta-init`], [Gemeinsam. `start`, `stop`, `restart` und `status`, von beiden Init-Skripten eingebunden.],
+    [`/etc/init.d/rtp-play`, `/etc/init.d/rtp-tx`], [Init-Skripte, je fünf Zeilen: Einstellungen lesen, Namen setzen, `polenta-init` aufrufen. `rtp-play` startet als S40 nach `ptp4l` und `phc2sys` und stoppt als K15, solange Netz und PTP noch laufen; `rtp-tx` als S41 und K14.],
+    [`/usr/libexec/rtp-play-service`, `/usr/libexec/rtp-tx-service`], [Übersetzen die Einstellungen in Optionen und übergeben mit `exec` an `polenta-service`. `exec` behält die PID, die das Init-Skript in seiner PID-Datei hat.],
+    [`/etc/default/rtp-play`, `/etc/default/rtp-tx`], [Voreinstellungen. `/data/rtp-play.conf` und `/data/rtp-tx.conf` werden danach gelesen und überschreiben einzelne Werte.],
   ),
-  caption: [Die Dateien des Dienstes.],
+  caption: [Die Dateien der Dienste.],
 )
 
 Die Einstellungen sind Shell-Variablen, die `rtp-play-service` in Optionen übersetzt:
@@ -228,11 +230,27 @@ Die Einstellungen sind Shell-Variablen, die `rtp-play-service` in Optionen über
   caption: [Einstellungen in `/etc/default/rtp-play` und `/data/rtp-play.conf`.],
 )
 
-*Neu starten.* `rtp-play` beendet sich, wenn nach 70 s keine passende SAP-Ankündigung kam, wenn sich das ALSA-Gerät nicht öffnen lässt oder die PHC fehlt. Beim Booten kann jedes davon eintreten: Der AVIO startet vielleicht später, der Adapter steckt nicht. `rtp-play-service` startet es deshalb nach 5 s neu, so lange, bis der Dienst gestoppt wird. Was während des Laufs passiert, etwa ein verlorenes Gerät oder ein neuer Sender, regelt `rtp-play` selbst (@kap-programme-play-zustaende).
+Für `rtp-tx` gilt dasselbe mit dem Präfix `RTP_TX_`:
 
-*Ausgabe.* `rtp-play` schreibt jede Sekunde eine Statuszeile und eine Zeile für jedes Ereignis. Statuszeilen beginnen mit `[`. `rtp-play-service` liest die Ausgabe über eine Named Pipe und schreibt die Statuszeile nach `/var/run/rtp-play.status`, die Ereignisse mit `logger` ins Syslog. 86 400 Statuszeilen am Tag würden das Syslog im RAM füllen und die Meldungen von `ptp4l` verdrängen. `/etc/init.d/rtp-play status` zeigt die letzte Statuszeile.
+#figure(
+  table(
+    columns: (auto, auto, 1fr),
+    table.header[Variable][Voreinstellung][Bedeutung],
+    [`RTP_TX_ENABLED`], [`no`], [Der Sender ist abgeschaltet. Er sendet einen Testton und nimmt `rtp-play` auf dem einen Kern Zeit weg.],
+    [`RTP_TX_NAME`, `RTP_TX_GROUP`], [`BBB rtp-tx`, `239.69.100.1`], [Name in SAP (`-n`) und Gruppe (`-a`), Port 5004.],
+    [`RTP_TX_CHANNELS`, `RTP_TX_ENCODING`], [`2`, `L24`], [Kanäle (`-c`) und Format (`-e`).],
+    [`RTP_TX_PTIME_US`, `RTP_TX_RATE`], [`1000`, `48000`], [Paketzeit (`-t`) und Abtastrate (`-R`).],
+    [`RTP_TX_PRIO`], [`60`], [SCHED_FIFO (`-r`), unter `rtp-play`, über den Interrupt-Threads.],
+    [`RTP_TX_IFACE`, `RTP_TX_ARGS`, `RTP_TX_BIN`], [`eth0`, leer, `/usr/bin/rtp-tx`], [Wie bei `rtp-play`; in `RTP_TX_ARGS` etwa `-f 1000 -l -20` für Ton und Pegel.],
+  ),
+  caption: [Einstellungen in `/etc/default/rtp-tx` und `/data/rtp-tx.conf`.],
+)
 
-*Stoppen.* `stop` schickt TERM an `rtp-play-service`, das Skript gibt es an `rtp-play` weiter. Zwei Stolpersteine der Shell: Sie führt einen Trap erst aus, wenn der laufende Befehl fertig ist. Ein `sleep 5` in der Wartezeit hätte das Stoppen um bis zu 5 s verzögert; `sleep 5 & wait` lässt sich dagegen sofort unterbrechen. Und das Signal bricht auch das `read` ab, das gerade auf die nächste Zeile wartet. Ohne Gegenmittel fehlte die Zusammenfassung, die `rtp-play` beim Beenden schreibt; das Skript liest deshalb weiter, bis `rtp-play` wirklich beendet ist. `stop` braucht so 0,2 bis 0,3 s.
+*Neu starten.* `rtp-play` beendet sich, wenn nach 70 s keine passende SAP-Ankündigung kam, wenn sich das ALSA-Gerät nicht öffnen lässt oder die PHC fehlt. Beim Booten kann jedes davon eintreten: Der AVIO startet vielleicht später, der Adapter steckt nicht. `rtp-tx` beendet sich, wenn `ptp4l` noch nicht antwortet oder `eth0` noch keine Adresse hat; bei S41 ist DHCP oft noch nicht fertig, dann scheitert der erste Start mit `Cannot assign requested address`. `polenta-service` startet beide deshalb nach 5 s neu, so lange, bis der Dienst gestoppt wird. Was während des Laufs passiert, etwa ein verlorenes Gerät oder ein neuer Sender, regelt `rtp-play` selbst (@kap-programme-play-zustaende).
+
+*Ausgabe.* `rtp-play` schreibt jede Sekunde eine Statuszeile und eine Zeile für jedes Ereignis. Statuszeilen beginnen mit `[`. `polenta-service` liest die Ausgabe über eine Named Pipe und schreibt die Statuszeile nach `/var/run/<name>.status`, die Ereignisse mit `logger` und dem Namen des Dienstes ins Syslog. `rtp-tx` schreibt seine Statuszeilen im selben Format. 86 400 Statuszeilen am Tag würden das Syslog im RAM füllen und die Meldungen von `ptp4l` verdrängen. `/etc/init.d/rtp-play status` zeigt die letzte Statuszeile.
+
+*Stoppen.* `stop` schickt TERM an `polenta-service`, das Skript gibt es an das Programm weiter. Zwei Stolpersteine der Shell: Sie führt einen Trap erst aus, wenn der laufende Befehl fertig ist. Ein `sleep 5` in der Wartezeit hätte das Stoppen um bis zu 5 s verzögert; `sleep 5 & wait` lässt sich dagegen sofort unterbrechen. Und das Signal bricht auch das `read` ab, das gerade auf die nächste Zeile wartet. Ohne Gegenmittel fehlte die Zusammenfassung, die `rtp-play` beim Beenden schreibt; das Skript liest deshalb weiter, bis `rtp-play` wirklich beendet ist. `stop` braucht so 0,2 bis 0,3 s.
 
 #entscheidung(
   [Neustart im Skript, Einstellungen in zwei Dateien],
@@ -242,7 +260,15 @@ Die Einstellungen sind Shell-Variablen, die `rtp-play-service` in Optionen über
   beleg: [Das Skript fängt jeden Grund für ein Ende ab, auch einen Absturz, und lässt sich mit `start` und `stop` steuern wie alles andere. `respawn` in `inittab` passt nicht zu den übrigen Init-Skripten und pausiert nach zu schnellen Neustarts 5 min. Voreinstellungen im Image kommen mit jedem Update mit; `/data` überlebt das Update.],
 )
 
-Getestet auf dem Board (0.3.0, die letzten drei Zeilen mit 0.4.0):
+#entscheidung(
+  [Ein gemeinsames Skript für beide Dienste],
+  lage: [`rtp-tx` brauchte dieselben Dienste wie `rtp-play`: Neustart, Statusdatei, Syslog, sauberes Stoppen.],
+  optionen: [Das Skript von `rtp-play` kopieren und anpassen; ein gemeinsames Skript mit einem Startskript pro Programm; ein einziges Skript, das beide Programme kennt.],
+  wahl: [`polenta-service` und `polenta-init` gemeinsam, pro Programm nur die Übersetzung der Einstellungen und fünf Zeilen Init-Skript. Zwei Pakete aus einem Rezept.],
+  beleg: [Die beiden Stolpersteine beim Stoppen (Trap nach `sleep`, abgebrochenes `read`) sind nur an einer Stelle gelöst. Die Einstellungen bleiben sprechende Variablen je Programm. Ein Image kann jeden Dienst einzeln aufnehmen.],
+)
+
+Getestet auf dem Board (0.3.0; ab „Start beim Booten (0.4.0)“ mit 0.4.0 und 0.5.0):
 
 #figure(
   table(
@@ -256,6 +282,10 @@ Getestet auf dem Board (0.3.0, die letzten drei Zeilen mit 0.4.0):
     [Start beim Booten (0.4.0), nach Update / Kaltstart], [spielt ohne Anmeldung; in den ersten Sekunden 10 Pakete und 1 Underrun / 34 Pakete verloren, danach keine],
     [`restart` beim Abspielen (0.4.0)], [kein Abriss mehr, beim längsten Lauf 45 s ohne Verlust (@kap-netz-igmp)],
     [Systemuhr um 30 s vorgestellt, `phc2sys` stellt zurück (0.4.0)], [2 Steps erkannt, 0 Resyncs, 0 Stille, 0 Verluste],
+    [Start beim Booten, vier Boots (drei mit dem Fix aus `/data`, einer mit 0.5.0)], [0 Pakete verloren, 0 `RcvbufErrors`; zweimal fiel der Step von `phc2sys` in die Wiedergabe, ohne Resync (@kap-programme-play-zustaende)],
+    [`rtp-tx` ausgeschaltet / eingeschaltet, `start`], [meldet `disabled` / sendet, `rtp-play` läuft weiter (beim Start des Senders 28 stille Frames)],
+    [`rtp-tx`: `stop`, `restart`, `kill -9`], [0,08 s mit Zusammenfassung im Syslog, keine Reste / läuft wieder / nach 5 s neu gestartet],
+    [Neustart mit eingeschaltetem `rtp-tx`], [beide starten; `rtp-tx` zweimal ohne Adresse auf `eth0`, nach 10 s sendet es; `rtp-play` 0 Verluste],
   ),
   caption: [Tests des Dienstes.],
 )

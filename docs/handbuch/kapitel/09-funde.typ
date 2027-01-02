@@ -54,8 +54,9 @@ Dieses Kapitel sammelt zum Nachschlagen, was die übrigen Kapitel ausführlich e
     [E30], [CI mit GCC, Clang, Sanitizern und armhf unter QEMU; Releases aus Tags mit Notizen aus dem Changelog, ohne Binärdateien.], [Deckt ab, was von Hand untergeht; Binärdateien aus Debian passen nicht sicher zum Image.], [6],
     [E31], [IGMP fest auf Version 2 (`force_igmp_version`), eingelesen vor dem Netzwerk.], [Mit v3 riss der Strom nach jedem schnellen Neustart ab; AES67 verlangt v2.], [4],
     [E32], [`rtp-play` misst den Versatz bei jedem Step der Systemuhr sofort neu (`ClockStepDetector` in der Plattformschicht).], [Der Step beim Kaltstart kostete zwei Resyncs; der Kernel meldet Steps kostenlos.], [7],
+    [E33], [Ein gemeinsames Skript für die Dienste `rtp-play` und `rtp-tx`, zwei Pakete aus dem Rezept `polenta-services`; `rtp-tx` abgeschaltet.], [Die Stolpersteine beim Stoppen sind nur an einer Stelle gelöst; jeder Dienst lässt sich einzeln ins Image nehmen.], [5],
   ),
-  caption: [Alle Entscheidungen. Die mit eigenem Kasten in den Kapiteln: E2, E5 bis E7, E9, E11, E13 bis E16, E21, E22, E28 bis E32.],
+  caption: [Alle Entscheidungen. Die mit eigenem Kasten in den Kapiteln: E2, E5 bis E7, E9, E11, E13 bis E16, E21, E22, E28 bis E33.],
 )
 
 == Funde
@@ -108,7 +109,7 @@ Stand: *gelöst* heißt, eine Änderung behebt die Ursache. *Umgangen* heißt, d
     [`/var/log` liegt im RAM.], [Meldungen sind nach einem Neustart weg.], [Wissen], [5],
     [Beim Update auf 0.2.0 sendete die serielle Konsole nicht mehr (Sendezähler stand, Breaks am Empfang). Alles, was nach `/dev/console` schrieb, blieb hängen: zuerst der Webserver von SWUpdate, dann der Neustart bei `stty onlcr`.], [SWUpdate von Hand neu gestartet, Neustart per SysRq `s`, `u`, `b`. Nach dem Neustart sendet die Konsole wieder. Der USB-Seriell-Adapter steckte, aber kein Programm hatte ihn geöffnet; jemand hat dabei die Kabel angefasst.], [offen], [5],
     [Direkt nach dem Ende von `rtp-rx` gestartet, bekam `rtp-play` nach 2,4 s keine Pakete mehr; ebenso nach `restart` des Dienstes.], [Tritt nur mit IGMPv3 auf. Seit 0.4.0 mit v2 kein Abriss mehr (E31).], [gelöst], [4],
-    [Als Dienst nach dem Booten verlor `rtp-play` in den ersten Sekunden 19 Pakete, danach keines (mit 0.4.0: 10 und 34 Pakete).], [Von Hand gestartet 0. Ursache nicht untersucht; vermutlich Last beim Booten oder der Beitritt zur Gruppe.], [offen], [5],
+    [Als Dienst nach dem Booten verlor `rtp-play` in den ersten Sekunden 7 bis 34 Pakete, danach keines; von Hand gestartet 0.], [Der Puffer des Sockets lief über (`RcvbufErrors`), weil `rtp-play` der Gruppe vor den langsamen Schritten beitrat. Seit Polenta 0.1.1 tritt es zuletzt bei: 0 Verluste.], [gelöst], [5, 7],
     [Beim Kaltstart stellte `phc2sys` die Systemuhr 20 s nach dem Beginn der Wiedergabe um 18,6 s.], [`rtp-play` rechnete bis zur nächsten Messung mit dem alten Versatz: 2 Resyncs, 0,33 s Stille. Jetzt misst es bei jedem Step sofort neu (E32).], [gelöst], [3, 7],
     [Der Abspielpuffer verlor beim Überlauf des Zeitstempels den Anschluss.], [Kapazität als Zweierpotenz; gefunden durch einen Test.], [gelöst], [6],
     table.cell(colspan: 4, text(weight: "bold")[AES67]),
