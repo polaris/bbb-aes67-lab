@@ -315,3 +315,17 @@ Auf dem BBB folgt der DAC dem Quarz des BBB, sein Takt lässt sich nicht stellen
 #fa(5)[Wozu bleibt der BBB nützlich, wenn der Stack auf dem STM32 läuft?][
 Als Referenz unter Linux: Mit `ftrace`, Wireshark und den eigenen Werkzeugen lässt sich dort messen, was auf dem Mikrocontroller schwer zu sehen ist. Und als Gegenstelle: Ein STM32, der einen Strom an den BBB sendet oder von ihm empfängt, zeigt sofort, ob Plattform und Zeitverhalten stimmen. Unabhängig ist diese Probe allerdings nicht, denn beide nutzen denselben Kern. Einen Denkfehler im Kern findet nur ein fremdes Gerät wie der AVIO.
 ]
+
+== Zu Kapitel 11: Plattform Zephyr <antworten-11>
+
+#fa(1)[Was entspricht beim Nucleo dem Image des BBB, und warum gibt es kein Gegenstück zu den Programmen unter `/usr/bin`?][
+Die Anwendung: ein einziges Abbild aus Zephyr, Netzwerkstack, Kern und eigener Verdrahtung, das auf das Board geflasht wird. Auf dem BBB trennt Linux das System von den Programmen. Der Kernel lädt ein Programm aus dem Dateisystem, gibt ihm einen eigenen Speicherbereich und startet es als Prozess; `rtp-play` lässt sich ersetzen, ohne das Image anzufassen. Zephyr hat keine Prozesse und kein Dateisystem, aus dem Programme geladen werden. Alles, was laufen soll, wird beim Bauen dazugebunden und läuft als Thread im selben Adressraum. Was unter Linux ein eigenes Programm war, wird deshalb ein Befehl in der Shell derselben Anwendung (@kap-zephyr).
+]
+
+#fa(2)[Wozu dient die Allowlist im Manifest, und was geschähe ohne sie?][
+`import` übernimmt das Manifest von Zephyr mit seinen 82 Modulen: HALs aller Hersteller, Bibliotheken, MCUboot. Die Allowlist lässt nur die drei durch, die der Build für den STM32H7 braucht. Ohne sie holte `west update` alle 82, viele GB an Quellen, die nie gebaut werden, und jedes Update dauerte entsprechend länger. Sie macht außerdem sichtbar, wovon die Anwendung abhängt: Kommt ein Modul dazu, etwa MCUboot in Schritt 8, ist das eine bewusste Zeile im Manifest (@kap-zephyr-west).
+]
+
+#fa(3)[Wohin gehört die Belegung der Pins des Pmod, wohin die Größe des Heaps, und warum?][
+Die Pins gehören in den Devicetree, als Overlay der Anwendung für das Board (`apps/zephyr/boards/nucleo_h753zi.overlay`). Sie beschreiben Hardware: welcher Pin LRCK führt, hängt davon ab, wie das Pmod verdrahtet ist, nicht davon, was die Software tut. Auf einem anderen Board wären es andere Pins bei gleicher Software. Die Größe des Heaps gehört in Kconfig (`prj.conf`, `CONFIG_HEAP_MEM_POOL_SIZE`). Sie ist eine Eigenschaft der Software: wie viel Speicher SDP und SAP brauchen, gilt auf jedem Board (@kap-zephyr-app).
+]

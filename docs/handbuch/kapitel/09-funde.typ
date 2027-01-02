@@ -55,8 +55,11 @@ Dieses Kapitel sammelt zum Nachschlagen, was die übrigen Kapitel ausführlich e
     [E31], [IGMP fest auf Version 2 (`force_igmp_version`), eingelesen vor dem Netzwerk.], [Mit v3 riss der Strom nach jedem schnellen Neustart ab; AES67 verlangt v2.], [4],
     [E32], [`rtp-play` misst den Versatz bei jedem Step der Systemuhr sofort neu (`ClockStepDetector` in der Plattformschicht).], [Der Step beim Kaltstart kostete zwei Resyncs; der Kernel meldet Steps kostenlos.], [7],
     [E33], [Ein gemeinsames Skript für die Dienste `rtp-play` und `rtp-tx`, zwei Pakete aus dem Rezept `polenta-services`; `rtp-tx` abgeschaltet.], [Die Stolpersteine beim Stoppen sind nur an einer Stelle gelöst; jeder Dienst lässt sich einzeln ins Image nehmen.], [5],
+    [E34], [Die Anwendung für Zephyr liegt als `apps/zephyr/` in polenta-aes67, mit `west.yml` im Wurzelverzeichnis; kein eigenes Repository.], [Kaum eigener Code; Kern und Anwendung ändern sich in einem Commit; unter Linux braucht niemand `west`.], [11],
+    [E35], [Zephyr auf einem festen Commit von `main` statt auf dem Release 4.5.1.], [In 4.5.1 fehlt die Step-Schwelle im PTP-Regler, die ARB verlangt; ein fester Commit baut reproduzierbar.], [11],
+    [E36], [Workspace `~/zephyr-ws` mit eigenem Klon von polenta-aes67, nicht das Submodul im Labor.], [Sonst lägen 2,2 GB Zephyr und Module mitten im Labor.], [11],
   ),
-  caption: [Alle Entscheidungen. Die mit eigenem Kasten in den Kapiteln: E2, E5 bis E7, E9, E11, E13 bis E16, E21, E22, E28 bis E33.],
+  caption: [Alle Entscheidungen. Die mit eigenem Kasten in den Kapiteln: E2, E5 bis E7, E9, E11, E13 bis E16, E21, E22, E28 bis E36.],
 )
 
 == Funde
