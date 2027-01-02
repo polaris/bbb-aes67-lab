@@ -133,11 +133,12 @@ The documentation is in German.
 - [docs/aes67.md](docs/aes67.md): lab notes on the stack, with all measurements
 - [docs/handbuch/](docs/handbuch/): handbook that explains the design as a whole. Build the PDF with [Typst](https://typst.app): `typst compile docs/handbuch/handbuch.typ`
 - [PLAN-aes67.md](PLAN-aes67.md) and [PLAN-swupdate.md](PLAN-swupdate.md): the plans, including what is still open
+- [PLAN-zephyr.md](PLAN-zephyr.md): the plan for the next phase, the stack under Zephyr on a NUCLEO-H753ZI
 
 ## Next steps
 
 1. Fill the mandatory gap against the AES67 standard: unicast with SIP.
-2. Port the core to Zephyr on an STM32 with Ethernet and PTP timestamps.
+2. Port the core to Zephyr on an STM32 with Ethernet and PTP timestamps ([PLAN-zephyr.md](PLAN-zephyr.md)): a NUCLEO-H753ZI with a Pmod I2S2, the audio clock locked to PTP through a PLL instead of a resampler.
 
 ## License
 

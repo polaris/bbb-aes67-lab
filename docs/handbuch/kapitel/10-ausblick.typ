@@ -53,13 +53,13 @@ Schritt 7 macht aus dem Labor ein vorzeigbares System. Am Ende soll ein frisch b
     node-shape: rect,
     edge-stroke: 0.9pt,
     label-size: 8pt,
-    node((1, 0), align(center)[*polenta-aes67* \ #klein[`core/`, `apps/`, `tests/` \ `platform/linux/` \ später `platform/zephyr/`]], name: <stack>, width: 56mm, fill: hell(farbe.usb)),
+    node((1, 0), align(center)[*polenta-aes67* \ #klein[`core/`, `apps/`, `tests/`, `platform/linux/` \ später `platform/zephyr/`, `apps/zephyr/`, `west.yml`]], name: <stack>, width: 62mm, fill: hell(farbe.usb)),
     node((0, 1.3), align(center)[*Labor BBB* \ #klein[dieses Repository \ `meta-bbb`, `meta-bbb-swupdate`, \ Anleitung, Laborbuch]], name: <lab>, width: 52mm, fill: hell(farbe.rtp)),
-    node((2, 1.3), align(center)[*Zephyr-Anwendung* \ #klein[Board, Konfiguration, \ eigenes Repository]], name: <zephyr>, width: 44mm, stroke: (paint: luma(110), dash: "dashed")),
+    node((2, 1.3), align(center)[*Zephyr-Workspace* \ #klein[Zephyr und Module, \ angelegt mit `west init -m`]], name: <zephyr>, width: 44mm, stroke: (paint: luma(110), dash: "dashed")),
     edge(<lab>, <stack>, "-|>", [Submodul, Rezept \ holt per Git], label-side: left),
-    edge(<zephyr>, <stack>, "-|>", [bindet als \ Modul ein], label-side: right),
+    edge(<stack>, <zephyr>, "-|>", [`west.yml` holt \ Zephyr], label-side: left),
   ),
-  caption: [Repositories nach Schritt 7. Der Stack steht für sich, das Labor und später die Zephyr-Anwendung nutzen ihn.],
+  caption: [Repositories nach Schritt 7. Der Stack steht für sich, das Labor nutzt ihn. Die Anwendung für Zephyr liegt im Stack selbst (`apps/zephyr/`), sein `west.yml` holt Zephyr in einen Workspace. Ein eigenes Repository lohnt sich erst für eigene Hardware.],
 ) <abb-repos>
 
 == Zephyr auf dem STM32
@@ -110,7 +110,7 @@ Was die Plattform unter Zephyr leisten muss:
 
 *Speicher im Kern.* SDP, SAP und das PTP-Management nutzen `std::string` und `std::vector`. Unter Zephyr braucht das die volle C++-Bibliothek und einen Heap. Alternativ ließen sich diese Teile auf feste Puffer umstellen. Das zu entscheiden gehört an den Anfang der Arbeit mit Zephyr.
 
-*Welches Board?* Gesucht ist ein STM32 mit Ethernet-MAC und PTP-Zeitstempeln, den Zephyr gut unterstützt, mit einem Codec über I2S oder SAI. Infrage kommen etwa Boards der Reihen STM32F7 oder STM32H7. Welches Board Zephyr für PTP und Audio am besten unterstützt, ist zu prüfen.
+*Welches Board?* Die Prüfung im Quellcode von Zephyr (02.01.2027) ergab: PTP-Zeitstempel gibt es für die Reihen F7, H5, H7, H7RS und N6, programmierbare Pulse nur beim H5, den festen PPS auch beim H7. Das PTP-Beispiel ist vor allem auf dem NUCLEO-H563ZI getestet, für dasselbe Board gibt es ein Beispiel für SAI mit PLL3, deren Bruchteil-Teiler sich zum Nachstellen des Audiotakts eignet. Der PTP-Stack ist als experimentell markiert; die Schwelle für Steps, die ARB verlangt, gibt es erst nach dem Release 4.5.1. Die Wahl fiel auf das vorhandene NUCLEO-H753ZI (Cortex-M7, 480 MHz): PTP-Zeitstempel, PPS auf einem Pin, SAI und eine PLL3 mit Bruchteil-Teiler. Für Audio dient ein Pmod I2S2 mit DAC CS4344 und ADC CS5343, deren Takte vom STM32 kommen. Das NUCLEO-H563ZI wäre die Alternative gewesen, es ist das Hauptboard der PTP-Tests von Zephyr. Den Plan enthält `PLAN-zephyr.md`.
 
 == Was der BBB bleibt
 
